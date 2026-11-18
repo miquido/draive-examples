@@ -10,15 +10,14 @@ RUN apt-get update && \
   build-essential \
   ca-certificates \
   curl \
-  git \
   pkg-config \
   tar \
   xz-utils && \
   rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /usr/local/bin/
 
-RUN mkdir -p /var/cache/uv && uv python install 3.13
+RUN mkdir -p /var/cache/uv && uv python install 3.15
 
 WORKDIR /app
 
@@ -27,12 +26,12 @@ COPY src ./src
 
 FROM build-base AS builder-migrations
 
-RUN uv sync --locked --link-mode copy --compile-bytecode --project ./ --extra migrations && \
+RUN uv sync --locked --no-dev --link-mode copy --compile-bytecode --project ./ --extra migrations && \
   rm -rf /var/cache/uv
 
 FROM build-base AS builder-server
 
-RUN uv sync --locked --link-mode copy --compile-bytecode --project ./ --extra server && \
+RUN uv sync --locked --no-dev --link-mode copy --compile-bytecode --project ./ --extra server && \
   rm -rf /var/cache/uv
 
 FROM debian:bookworm-slim AS runtime-base

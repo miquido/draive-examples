@@ -16,6 +16,6 @@ router = APIRouter()
         204: {"description": "Server up and running!"},
         500: {"description": "Internal server error"},
     },
-)  # NOTE: this endpoint should be covered by nginx unit - it is used only in local builds
+)
 async def health() -> Response:
     return Response(status_code=204)

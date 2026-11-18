@@ -11,7 +11,10 @@ from features.conversation import thread_history, thread_response_stream
 
 __all__ = ("router",)
 
-router = APIRouter(route_class=JWTAuthorizedAPIRoute)
+router = APIRouter(
+    prefix="/api/v1",
+    route_class=JWTAuthorizedAPIRoute,
+)
 
 
 @router.get(

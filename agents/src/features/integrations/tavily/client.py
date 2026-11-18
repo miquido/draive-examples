@@ -87,7 +87,8 @@ class Tavily:
                         "include_raw_content": False,
                         "include_images": False,
                     }
-                ),
+                ).encode(),
+                timeout=self._config.timeout,
                 follow_redirects=True,
             )
 
@@ -150,7 +151,7 @@ class Tavily:
                     "include_favicon": False,
                     "timeout": self._config.timeout,
                 }
-            ),
+            ).encode(),
             timeout=self._config.timeout,
             follow_redirects=True,
         )

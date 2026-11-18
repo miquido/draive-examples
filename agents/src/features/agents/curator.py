@@ -105,7 +105,7 @@ Prepare your findings using the following format:
 """.strip()  # noqa: E501
 
 curator_agent = Agent.generative(
-    name="curator",
+    "curator",
     description="Curates and clusters news sources",
     instructions=CURATOR_INSTRUCTIONS,
     tools=Toolbox.of(

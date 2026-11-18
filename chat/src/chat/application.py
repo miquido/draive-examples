@@ -1,68 +1,57 @@
-from contextlib import asynccontextmanager
-from logging import Logger, getLogger
+from logging import getLogger
+from pathlib import Path
 
-from chainlit.utils import mount_chainlit
-from draive import Disposables, setup_logging
-from draive.openai import OpenAI, OpenAIResponsesConfig
+from draive import setup_logging
+from draive.fastapi import ServerContext, application
 from draive.postgres import PostgresConnectionPool
 from fastapi import FastAPI
+from starlette.responses import FileResponse, Response
+from starlette.staticfiles import StaticFiles
 
-from chat.middlewares import ContextMiddleware
-from chat.routes import technical_router
+from chat.providers import disposables, presets
+from chat.routes import conversation_router, technical_router
 
 __all__ = [
     "app",
 ]
 
+STATIC_PATH: Path = Path(__file__).parent / "static"
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    setup_logging("server")
+# configured before the request context is declared - `setup_logging` disables the
+# loggers predating it, which would silence the one recording the requests
+setup_logging("server")
 
-    logger: Logger = getLogger("server")
-    if __debug__:
-        logger.warning("Starting DEBUG server...")
-
-    else:
-        logger.info("Starting server...")
-
-    async with Disposables(
-        [
-            OpenAI(),
+app: FastAPI = application(
+    # declares what the context of each request carries and owns the resources it is
+    # built from - `application` installs its lifespan and the context middleware,
+    # which enters a scope per request and answers with its trace headers
+    ServerContext(
+        # each available model is a preset - conversations select one by its name
+        presets=presets(),
+        disposables=(
+            *disposables(),
             PostgresConnectionPool(),
-        ]
-    ) as state:
-        app.extra["state"] = (
-            *state,
-            OpenAIResponsesConfig(model="gpt-5-mini"),
-        )
-        app.extra["presets"] = ()
-
-        logger.info("...server started...")
-        yield  # suspend until server shutdown
-
-    logger.info("...server shutdown!")
-
-
-app: FastAPI = FastAPI(
-    title="ChainlitChat",
-    description="ChainlitChat example",
+        ),
+        observability=getLogger("server"),
+    ),
+    routers=(
+        conversation_router,
+        technical_router,
+    ),
+    title="Chat",
+    description="Chat example with a lightweight frontend served directly by FastAPI",
     version="0.1.0",
-    lifespan=lifespan,
     openapi_url="/openapi.json" if __debug__ else None,
     docs_url="/swagger" if __debug__ else None,
     redoc_url="/redoc" if __debug__ else None,
 )
 
-# middlewares
-app.add_middleware(ContextMiddleware)
 
-# routes
-app.include_router(technical_router)
+# the whole frontend is a single static page talking to the api above
+@app.get("/", include_in_schema=False)
+async def index() -> Response:
+    return FileResponse(STATIC_PATH / "index.html", media_type="text/html")
 
-# chainlit
-mount_chainlit(
-    app=app,
-    target="src/chat/frontend/chat.py",
-    path="/",
-)
+
+# markdown rendering libraries used by the page, vendored to work without a CDN
+app.mount("/static", StaticFiles(directory=STATIC_PATH), name="static")

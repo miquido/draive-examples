@@ -1,40 +1,47 @@
 [build-system]
-requires = ["uv_build>=0.9.0,<0.10.0"]
+requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
 [project]
 name = "assistant"
 version = "0.1.0"
-requires-python = "~=3.13.7"
+requires-python = ">=3.15"
 dependencies = [
-  "draive[openai, httpx, postgres, opentelemetry]~=0.100.0",
-  "fastapi-slim~=0.129",
-  "joserfc~=1.6",
+  "draive[openai, httpx, postgres, opentelemetry]~=0.120.0",
+  "fastapi~=0.162",
+  "joserfc~=1.8",
 ]
 
 [project.urls]
 Homepage = "https://miquido.com"
 
 [project.optional-dependencies]
-cli = ["httpx~=0.27"]
-server = ["granian~=2.5"]
+cli = ["httpx~=0.28"]
+server = ["granian~=2.8"]
 migrations = []
+
+[dependency-groups]
 dev = [
-  "granian[reload]~=2.5",
-  "bandit~=1.8",
+  "granian[reload]~=2.8",
+  "bandit~=1.9",
   "pyright~=1.1",
-  "pytest-asyncio~=1.1",
-  "pytest~=8.0",
-  "pytest-cov~=7.0",
-  "ruff~=0.14",
+  "pytest~=9.2",
+  "pytest-asyncio~=1.4",
+  "pytest-cov~=7.1",
+  "ruff~=0.17",
 ]
+
+[tool.uv]
+required-version = ">=0.13.7,<0.14"
+default-groups = "all"
+
 
 [tool.uv.build-backend]
 namespace = true
 package-dir = "src"
 
 [tool.ruff]
-target-version = "py313"
+target-version = "py315"
 line-length = 100
 extend-exclude = [".venv", ".git", ".cache"]
 lint.select = ["E", "F", "A", "I", "B", "PL", "W", "C", "RUF", "UP"]
@@ -48,7 +55,7 @@ extend-immutable-calls = ["draive.Default"]
 "./tests/*.py" = ["PLR2004"]
 
 [tool.pyright]
-pythonVersion = "3.13"
+pythonVersion = "3.15"
 venvPath = "./.venv"
 include = ["./src"]
 exclude = ["**/node_modules", "**/__pycache__"]

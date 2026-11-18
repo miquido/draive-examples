@@ -53,7 +53,7 @@ Do not add anything outside this structure.
 """.strip()  # noqa: E501
 
 searcher_agent = Agent.generative(
-    name="searcher",
+    "searcher",
     description="Finds relevant leads and sources given the topic, locale and time period.",
     instructions=SEARCHER_INSTRUCTIONS,
     tools=Toolbox.of(

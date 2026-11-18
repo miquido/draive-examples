@@ -1,9 +1,9 @@
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from draive import ctx
 from fastapi import Request, Response
 from fastapi.routing import APIRoute
-from draive import ctx
 
 from solutions.jwt import JWTVerification
 

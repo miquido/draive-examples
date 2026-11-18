@@ -12,14 +12,14 @@ services:
       dockerfile: Dockerfile
       target: chat
     ports:
-      - ${CHAT_PORT}:80
+      - ${CHAT_PORT}:8080
     restart: no
     environment:
       PYTHONOPTIMIZE: ${PYTHONOPTIMIZE:-2}
       DEBUG_LOGGING: ${DEBUG_LOGGING}
-      CHAINLIT_AUTH_SECRET: ${CHAINLIT_AUTH_SECRET}
       CHAT_PASSWORD: ${CHAT_PASSWORD}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       POSTGRES_DATABASE: ${POSTGRES_DATABASE}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432

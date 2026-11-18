@@ -8,11 +8,17 @@ SOURCES_PATH := src
 # load environment config from .env if able
 -include .env
 
-ifndef UV_VERSION
-	UV_VERSION := 0.10.10
+# a UV_PYTHON set in .env (e.g. UV_PYTHON=3.15.2) selects the interpreter for every uv command -
+# `3.15` alone may resolve to the free-threaded build, which not every dependency ships wheels for
+ifdef UV_PYTHON
+export UV_PYTHON
 endif
 
-.PHONY: uv_check venv sync update format lint server migrations docker_run sidekicks cli
+ifndef UV_VERSION
+	UV_VERSION := 0.13.7
+endif
+
+.PHONY: uv_check venv sync update format lint api cli migrations docker_run sidekicks
 
 # Check installed UV version and install if needed
 uv_check:
@@ -51,7 +57,7 @@ venv: uv_check
 	@echo '...preparing git hooks...'
 	@cp -n ./config/pre-push ./.git/hooks/pre-push || :
 	@echo '...preparing venv...'
-	@uv sync --all-groups --extra dev --frozen --reinstall --managed-python
+	@uv sync --all-groups --all-extras --frozen --reinstall --managed-python
 	@echo '...development environment ready! Activate venv using `. ./.venv/bin/activate`.'
 
 # Sync environment with uv based on constraints

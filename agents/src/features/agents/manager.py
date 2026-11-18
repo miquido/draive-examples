@@ -79,7 +79,7 @@ distinct, source-based article blocks.
 
 
 manager_agent = Agent.generative(
-    name="manager",
+    "manager",
     description="Prepare press review on a given topic",
     instructions=MANAGER_INSTRUCTIONS,
     tools=Toolbox.of(

@@ -85,6 +85,13 @@ class PressReviewParams(State):
     expected_factual_accuracy: EvaluationReference | EvaluationScoreValue | None = None
 
 
+def _review(parameters: PressReviewParams) -> str:
+    # An explicit selector rather than `PressReviewParams._.review` - an attribute path is
+    # declared as the type of the attribute it resolves, so `contra_map` can not infer the
+    # evaluated type from one and produces a partially unknown evaluator.
+    return parameters.review
+
+
 def _scored_against(
     result: EvaluatorResult,
     expected: EvaluationReference | EvaluationScoreValue | None,
@@ -118,23 +125,23 @@ async def press_review_suite(
     parameters: PressReviewParams,
 ) -> Sequence[EvaluatorResult]:
     truthfulness_check: PreparedEvaluator[PressReviewParams] = truthfulness_evaluator.contra_map(
-        PressReviewParams._.review
+        _review
     ).prepared(reference=parameters.sources)
     groundedness_check: PreparedEvaluator[PressReviewParams] = groundedness_evaluator.contra_map(
-        PressReviewParams._.review
+        _review
     ).prepared(reference=parameters.sources)
     coverage_check: PreparedEvaluator[PressReviewParams] = coverage_evaluator.contra_map(
-        PressReviewParams._.review
+        _review
     ).prepared(reference=parameters.sources)
     relevance_check: PreparedEvaluator[PressReviewParams] = relevance_evaluator.contra_map(
-        PressReviewParams._.review
+        _review
     ).prepared(
         reference=parameters.sources,
         guidelines=_RELEVANCE_GUIDELINES,
     )
     # factual_accuracy judges claims against world knowledge, so it takes no source.
     factual_accuracy_check: PreparedEvaluator[PressReviewParams] = (
-        factual_accuracy_evaluator.contra_map(PressReviewParams._.review).prepared()
+        factual_accuracy_evaluator.contra_map(_review).prepared()
     )
 
     # The judges are independent, so run them concurrently and collect their RAW

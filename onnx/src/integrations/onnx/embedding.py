@@ -7,8 +7,7 @@ from types import TracebackType
 from typing import Any, cast, override
 
 import numpy as np
-from draive import Embedded, State, TextEmbedding, as_list
-from haiway import ctx
+from draive import Embedded, State, TextEmbedding, as_list, ctx
 from tokenizers import AddedToken, Encoding, Tokenizer
 
 from integrations.onnx.model import ONNXModel

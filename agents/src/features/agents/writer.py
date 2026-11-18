@@ -137,6 +137,6 @@ writer_agent = Agent.steps(
         # asking the model to write one (which it cannot ground and might hallucinate).
         alternative=Step.appending_output(_INVALID_SOURCE_ARTICLE, emitting=True),
     ),
-    name="writer",
+    agent="writer",
     description="Fetches sources and prepares a structured article draft",
 )

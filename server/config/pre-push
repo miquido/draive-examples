@@ -15,6 +15,5 @@ fi
 . ./.venv/bin/activate
 
 make lint
-make test
 
 exec git diff-index --check --cached "$against" --

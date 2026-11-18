@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --fg: #15171c; --muted: #6a7280; --line: #e3e6eb;
+    --accent: #5b5bf0; --accent-2: #8a5cf6; --accent-fg: #ffffff;
+    --bot: #ffffff; --user: linear-gradient(135deg, var(--accent), var(--accent-2));
+    --code: #f0f2f6; --err: #c0392b; --ok: #1f9d55; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1014; --surface: #171a20; --fg: #e8eaee; --muted: #959cab; --line: #272b33;
+      --accent: #7c7cff; --accent-2: #a98bff; --bot: #171a20; --code: #0f1217; --err: #ff7b6b; --ok: #4cc38a;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display: flex; -webkit-font-smoothing: antialiased; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .logo { width: 28px; height: 28px; border-radius: 9px; background: var(--user); display: grid; place-items: center; color: #fff; font-size: 15px; flex: none; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .ghost { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 6px 12px; font-size: 14px; }
+  .ghost:hover { border-color: var(--accent); }
+
+  /* layout */
+  #main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
+  #sidebar { width: 272px; flex: none; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column;
+             height: 100%; transition: transform .2s ease; z-index: 4; }
+  #sidebar .top { padding: 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  #sidebar .top .brand { flex: 1; }
+  #sidebar .bottom { padding: 8px 12px; border-top: 1px solid var(--line); }
+  #sidebar .bottom button { width: 100%; text-align: left; border: none; background: none; color: var(--muted); font-size: 14px; padding: 6px 4px; border-radius: 8px; }
+  #sidebar .bottom button:hover { color: var(--fg); }
+  #threads { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+  #threads .label { color: var(--muted); font-size: 12px; padding: 8px 8px 4px; text-transform: uppercase; letter-spacing: .04em; }
+  #threads .none { color: var(--muted); font-size: 13px; padding: 8px; }
+  .thread { display: flex; align-items: center; gap: 4px; border-radius: 10px; padding: 0 4px 0 0; }
+  .thread:hover, .thread.active { background: var(--code); }
+  .thread.active { box-shadow: inset 3px 0 0 var(--accent); }
+  .thread .open { flex: 1; min-width: 0; text-align: left; background: none; border: none; padding: 8px 10px; }
+  .thread .title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+  .thread .when { display: block; color: var(--muted); font-size: 12px; }
+  .thread .del { width: 26px; height: 26px; border: none; background: none; color: var(--muted); border-radius: 8px; opacity: 0; font-size: 16px; }
+  .thread:hover .del, .thread.active .del, .thread .del:focus-visible { opacity: 1; }
+  .thread .del:hover { color: var(--err); background: var(--surface); }
+  #menu { display: none; }
+  #backdrop { display: none; }
+  @media (max-width: 760px) {
+    #sidebar { position: fixed; left: 0; top: 0; transform: translateX(-100%); box-shadow: var(--shadow); }
+    body.menu #sidebar { transform: none; }
+    body.menu #backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 3; }
+    #menu { display: inline-block; }
+  }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: color-mix(in srgb, var(--surface) 85%, transparent);
+           backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  #heading { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  #model { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 6px 10px; font-size: 14px; max-width: 200px; }
+
+  /* conversation */
+  #scroll { flex: 1; overflow-y: auto; overflow-x: hidden; min-width: 0; scroll-behavior: smooth; }
+  #log { min-width: 0; max-width: 780px; margin: 0 auto; padding: 24px 16px 8px; display: flex; flex-direction: column; gap: 18px; }
+  #empty { max-width: 780px; margin: 0 auto; padding: 12vh 16px 0; text-align: center; }
+  #empty h2 { font-size: 26px; margin: 12px 0 6px; }
+  #empty p { color: var(--muted); margin: 0 0 22px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 8px 14px; font-size: 14px; box-shadow: var(--shadow); }
+  .chip:hover { border-color: var(--accent); }
+
+  .row { display: flex; gap: 10px; align-items: flex-start; animation: rise .18s ease-out; min-width: 0; max-width: 100%; }
+  .row.user { flex-direction: row-reverse; }
+  .avatar { flex: none; width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; font-size: 14px; color: #fff; background: var(--user); }
+  .row.user .avatar { display: none; }
+  .msg { max-width: min(88%, 680px); min-width: 0; padding: 10px 14px; border-radius: 16px; overflow-wrap: anywhere; box-shadow: var(--shadow); }
+  .row.assistant .msg { background: var(--bot); border: 1px solid var(--line); border-top-left-radius: 6px; }
+  .row.user .msg { background: var(--user); color: var(--accent-fg); border-top-right-radius: 6px; }
+  .row.error .msg { border-color: var(--err); color: var(--err); }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+  /* markdown */
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0 0 .7em; }
+  .md h1, .md h2, .md h3, .md h4 { margin: 1em 0 .4em; line-height: 1.3; }
+  .md h1 { font-size: 1.35em; } .md h2 { font-size: 1.2em; } .md h3, .md h4 { font-size: 1.05em; }
+  .md ul, .md ol { margin: 0 0 .7em; padding-left: 1.5em; } .md li { margin: .15em 0; }
+  .md a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .md blockquote { margin: 0 0 .7em; padding: .1em 0 .1em 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  .md hr { border: none; border-top: 1px solid var(--line); margin: 1em 0; }
+  .md img { max-width: 100%; border-radius: 10px; }
+  .md code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); padding: 1px 5px; border-radius: 5px; }
+  .row.user .md code { background: rgba(255,255,255,.2); }
+  .md pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; margin: .6em 0; position: relative; color: var(--fg); }
+  .md pre code { background: none; padding: 0; }
+  .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 2px 8px; color: var(--muted); }
+  .scrollx { overflow-x: auto; margin: 0 0 .7em; }
+  .md table { border-collapse: collapse; font-size: 14px; }
+  .md th, .md td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+  .md th { background: var(--code); }
+
+  /* media */
+  .media { display: block; max-width: 100%; border-radius: 12px; margin-top: 8px; }
+  .media:first-child { margin-top: 0; }
+  img.media { max-height: 360px; cursor: zoom-in; }
+  video.media { max-height: 360px; background: #000; }
+  audio.media { width: min(100%, 320px); }
+  .file { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 12px; border-radius: 12px;
+          background: var(--code); border: 1px solid var(--line); color: var(--fg); text-decoration: none !important; font-size: 14px; }
+
+  /* reasoning and tools */
+  details.reasoning { margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+  details.reasoning summary { cursor: pointer; user-select: none; }
+  details.reasoning div { white-space: pre-wrap; margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--line); }
+  details.tool { margin: 8px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--code); font-size: 13px; color: var(--fg); }
+  details.tool summary { cursor: pointer; padding: 7px 10px; display: flex; align-items: center; gap: 8px; user-select: none; list-style: none; }
+  details.tool summary::-webkit-details-marker { display: none; }
+  details.tool summary b { font-weight: 600; }
+  details.tool summary code { color: var(--muted); background: none; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  details.tool .state { margin-left: auto; flex: none; color: var(--muted); }
+  details.tool.ok .state { color: var(--ok); } details.tool.error .state, details.tool.stopped .state { color: var(--err); }
+  details.tool .body { padding: 0 10px 8px; }
+  details.tool .label { color: var(--muted); font-size: 12px; margin: 6px 0 2px; }
+  details.tool pre { margin: 0; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap;
+                     overflow-wrap: anywhere; max-height: 220px; overflow: auto; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .event, .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .typing { display: inline-flex; gap: 4px; padding: 6px 0; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+  /* composer */
+  footer { background: linear-gradient(transparent, var(--bg) 30%); padding: 8px 16px 16px; }
+  .composer { max-width: 780px; margin: 0 auto; background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+              box-shadow: var(--shadow); padding: 8px; transition: border-color .15s; }
+  .composer:focus-within, body.drag .composer { border-color: var(--accent); }
+  #previews { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 8px; }
+  #previews:empty { display: none; }
+  .preview { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; background: var(--code);
+             border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; color: var(--muted); text-align: center; padding: 4px; }
+  .preview img { width: 100%; height: 100%; object-fit: cover; }
+  .preview button { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; border: none; background: rgba(0,0,0,.65);
+                    color: #fff; font-size: 12px; line-height: 18px; padding: 0; }
+  .bar { display: flex; align-items: flex-end; gap: 6px; }
+  textarea { flex: 1; resize: none; font: inherit; color: var(--fg); background: transparent; border: none; outline: none; padding: 8px 6px; max-height: 180px; }
+  textarea:focus-visible { outline: none; }
+  .icon { width: 36px; height: 36px; border-radius: 12px; border: none; background: transparent; font-size: 20px; color: var(--muted); flex: none; }
+  .icon:hover { background: var(--code); color: var(--fg); }
+  #send { background: var(--user); color: #fff; }
+  #send.stop { background: var(--fg); color: var(--bg); font-size: 14px; }
+  #send:disabled { opacity: .4; cursor: default; }
+  .hint { max-width: 780px; margin: 6px auto 0; text-align: center; color: var(--muted); font-size: 12px; }
+
+  #drop { position: fixed; inset: 0; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 3px dashed var(--accent);
+          display: none; place-items: center; font-size: 20px; z-index: 5; pointer-events: none; }
+  body.drag #drop { display: grid; }
+  #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; place-items: center; z-index: 6; cursor: zoom-out; }
+  #lightbox img { max-width: 94vw; max-height: 94vh; border-radius: 8px; }
+
+  /* login */
+  #login { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px;
+           background: radial-gradient(circle at 20% 15%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 55%),
+                       radial-gradient(circle at 85% 85%, color-mix(in srgb, var(--accent-2) 26%, transparent), transparent 55%), var(--bg); }
+  #login .card { width: min(380px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--shadow), 0 24px 60px rgba(16,24,40,.12);
+                 padding: 32px 28px 28px; text-align: center; animation: rise .25s ease-out; }
+  #login .card.shake { animation: shake .35s; }
+  @keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+  #login .logo { width: 52px; height: 52px; border-radius: 16px; font-size: 26px; margin: 0 auto 14px; }
+  #login h2 { margin: 0 0 4px; font-size: 22px; }
+  #login p { margin: 0 0 20px; color: var(--muted); }
+  .field { position: relative; }
+  .field input { width: 100%; padding: 12px 44px 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); }
+  .field input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .field button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: none; background: none; width: 34px; height: 34px;
+                  border-radius: 8px; color: var(--muted); font-size: 16px; }
+  #login-error { min-height: 22px; margin: 8px 0 4px; font-size: 13px; color: var(--err); text-align: left; }
+  .primary { width: 100%; padding: 12px; border: none; border-radius: 12px; background: var(--user); color: #fff; font-weight: 600; }
+  .primary:disabled { opacity: .6; cursor: default; }
+</style>
+</head>
+<body>
+<aside id="sidebar" aria-label="Conversations">
+  <div class="top">
+    <div class="brand"><span class="logo">✦</span> Chat</div>
+    <button id="new" class="ghost" type="button">＋ New</button>
+  </div>
+  <nav id="threads"></nav>
+  <div class="bottom" id="account" hidden><button id="logout" type="button">Sign out</button></div>
+</aside>
+<div id="backdrop"></div>
+
+<div id="main">
+  <header>
+    <button id="menu" class="ghost" type="button" aria-label="Conversations">☰</button>
+    <div id="heading">Chat</div>
+    <select id="model" aria-label="Model" title="Model"></select>
+  </header>
+
+  <div id="scroll">
+    <section id="empty">
+      <div class="logo" style="width:48px;height:48px;font-size:24px;margin:0 auto;border-radius:15px">✦</div>
+      <h2>How can I help?</h2>
+      <p>Ask anything, or drop in <span id="accepted">images, PDFs and text files</span>. I can also tell the time, do maths and read web pages.</p>
+      <div class="chips">
+        <button class="chip" type="button">What is 17.5% of 2480, and what time is it now?</button>
+        <button class="chip" type="button">Summarize https://www.python.org/downloads/</button>
+        <button class="chip" type="button">Write a Python function to merge two sorted lists</button>
+      </div>
+    </section>
+    <main id="log" aria-live="polite"></main>
+  </div>
+
+  <footer>
+    <form id="form" class="composer">
+      <div id="previews"></div>
+      <div class="bar">
+        <button id="attach" class="icon" type="button" title="Attach files" aria-label="Attach files">＋</button>
+        <input id="file" type="file" multiple hidden>
+        <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autofocus></textarea>
+        <button id="send" class="icon" type="button" aria-label="Send">➤</button>
+      </div>
+    </form>
+    <div class="hint">Enter to send · Shift+Enter for a new line · Esc to stop · paste or drop files to attach</div>
+  </footer>
+</div>
+
+<div id="drop">Drop files to attach</div>
+<div id="lightbox"><img alt=""></div>
+
+<div id="login" hidden>
+  <form class="card" id="login-form" autocomplete="on">
+    <div class="logo">✦</div>
+    <h2>Welcome back</h2>
+    <p>Enter the password to continue</p>
+    <div class="field">
+      <input id="pw" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password" required>
+      <button id="reveal" type="button" aria-label="Show password" title="Show password">👁</button>
+    </div>
+    <div id="login-error" role="alert"></div>
+    <button class="primary" id="login-submit">Sign in</button>
+  </form>
+</div>
+
+<script src="/static/vendor/marked.min.js"></script>
+<script src="/static/vendor/purify.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const log = $("log"), scroller = $("scroll"), input = $("input"), send = $("send");
+let attachments = [];   // { uri, mime, name }
+let models = [];        // { id, label, provider, accepts }
+let controller = null;  // aborts the running response
+let busy = false;
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+};
+
+/* ---------- login ---------- */
+let pendingLogin = null;
+
+function login() {
+  if (pendingLogin) return pendingLogin;
+  const card = $("login-form"), pw = $("pw"), error = $("login-error");
+  $("login").hidden = false; pw.value = ""; error.textContent = ""; pw.focus();
+  pendingLogin = new Promise((resolve) => {
+    card.onsubmit = async (e) => {
+      e.preventDefault();
+      $("login-submit").disabled = true;
+      const response = await fetch("/api/chat/models", { headers: { "X-Chat-Password": pw.value } }).catch(() => null);
+      $("login-submit").disabled = false;
+      if (response?.ok) {
+        store.set("chat-password", pw.value);
+        $("login").hidden = true; pendingLogin = null; resolve();
+      } else {
+        error.textContent = response ? "Incorrect password, try again." : "Can not reach the server.";
+        card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
+        pw.select();
+      }
+    };
+  });
+  return pendingLogin;
+}
+
+$("reveal").addEventListener("click", () => {
+  const shown = $("pw").type === "text"; $("pw").type = shown ? "password" : "text";
+  $("reveal").title = $("reveal").ariaLabel = shown ? "Show password" : "Hide password";
+});
+$("logout").addEventListener("click", () => { store.set("chat-password", null); location.reload(); });
+
+/* ---------- api ---------- */
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const password = store.get("chat-password");
+  if (password) headers["X-Chat-Password"] = password;
+  const response = await fetch(path, { ...options, headers });
+  if (response.status === 401) { store.set("chat-password", null); await login(); return api(path, options); }
+  if (!response.ok) {
+    const detail = await response.json().then(d => d.detail).catch(() => null);
+    throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
+  }
+  $("account").hidden = !store.get("chat-password");
+  return response;
+}
+
+async function thread() {
+  let id = store.get("chat-thread");
+  if (!id) {
+    id = (await (await api("/api/chat/prepare")).json()).thread_id;
+    store.set("chat-thread", id);
+  }
+  return id;
+}
+
+/* ---------- models ---------- */
+const current = () => models.find(m => m.id === store.get("chat-model")) || models[0];
+const accepted = (mime) => !!current() && current().accepts.some(a => mime.startsWith(a));
+
+function applyModel() {
+  const model = current(); if (!model) return;
+  $("model").value = model.id;
+  $("file").accept = model.accepts.map(a => a.endsWith("/") ? `${a}*` : a).join(",");
+  const kinds = ["image", "audio", "video"].filter(k => model.accepts.includes(`${k}/`)).map(k => k + "s");
+  $("accepted").textContent = `${kinds.join(", ")}, PDFs and text files`;
+}
+
+async function loadModels() {
+  models = (await (await api("/api/chat/models")).json()).models;
+  const select = $("model"); select.textContent = "";
+  for (const provider of [...new Set(models.map(m => m.provider))]) {
+    const group = document.createElement("optgroup"); group.label = provider === "openai" ? "OpenAI" : "Google";
+    for (const m of models.filter(m => m.provider === provider)) {
+      const option = document.createElement("option"); option.value = m.id; option.textContent = m.label; group.append(option);
+    }
+    select.append(group);
+  }
+  applyModel();
+}
+$("model").addEventListener("change", () => { store.set("chat-model", $("model").value); applyModel(); });
+
+/* ---------- rendering ---------- */
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
+});
+
+function renderMarkdown(el, text) {
+  el.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true }));
+  el.querySelectorAll("pre").forEach((pre) => {
+    const button = document.createElement("button"); button.type = "button"; button.className = "copy"; button.textContent = "Copy";
+    pre.prepend(button);
+  });
+  el.querySelectorAll("table").forEach((table) => {
+    const wrap = document.createElement("div"); wrap.className = "scrollx"; table.replaceWith(wrap); wrap.append(table);
+  });
+}
+
+function mediaNode(uri, mime, name) {
+  if (mime.startsWith("image/")) {
+    const img = document.createElement("img"); img.className = "media"; img.src = uri; img.alt = name || "image";
+    img.addEventListener("click", () => { $("lightbox").firstElementChild.src = uri; $("lightbox").style.display = "grid"; });
+    return img;
+  }
+  if (mime.startsWith("audio/") || mime.startsWith("video/")) {
+    const el = document.createElement(mime.startsWith("audio/") ? "audio" : "video");
+    el.className = "media"; el.controls = true; el.src = uri; return el;
+  }
+  const a = document.createElement("a"); a.className = "file"; a.href = "#"; a.textContent = `📄 ${name || mime}`;
+  a.addEventListener("click", async (e) => { // data: urls can not be opened directly in a new tab
+    e.preventDefault(); window.open(URL.createObjectURL(await (await fetch(uri)).blob()), "_blank");
+  });
+  return a;
+}
+
+function toolCard(id, tool, args) {
+  const card = document.createElement("details"); card.className = "tool running"; card.dataset.id = id;
+  const summary = document.createElement("summary");
+  const spin = document.createElement("span"); spin.className = "spin";
+  const name = document.createElement("b"); name.textContent = tool;
+  const short = document.createElement("code"); short.textContent = Object.values(args || {}).map(v => JSON.stringify(v)).join(", ");
+  const state = document.createElement("span"); state.className = "state"; state.textContent = "running…";
+  summary.append(spin, name, short, state);
+  const body = document.createElement("div"); body.className = "body";
+  body.innerHTML = '<div class="label">Arguments</div><pre class="args"></pre><div class="label res" hidden>Result</div><pre class="result" hidden></pre>';
+  body.querySelector(".args").textContent = JSON.stringify(args || {}, null, 2);
+  card.append(summary, body);
+  return card;
+}
+
+function finishTool(card, status, result) {
+  card.classList.remove("running"); card.classList.add(status === "success" ? "ok" : status === "stopped" ? "stopped" : "error");
+  card.querySelector(".spin")?.replaceWith(Object.assign(document.createElement("span"), { textContent: status === "success" ? "✓" : "✕" }));
+  card.querySelector(".state").textContent = status === "success" ? "done" : status;
+  if (result != null) {
+    card.querySelector(".res").hidden = false;
+    const pre = card.querySelector(".result"); pre.hidden = false; pre.textContent = result;
+  }
+}
+
+function scrollDown() { scroller.scrollTop = scroller.scrollHeight; }
+
+function message(role) {
+  $("empty").style.display = "none";
+  const row = document.createElement("div"); row.className = `row ${role}`;
+  if (role === "assistant") { const av = document.createElement("div"); av.className = "avatar"; av.textContent = "✦"; row.append(av); }
+  const body = document.createElement("div"); body.className = "msg"; row.append(body);
+  log.append(row); scrollDown();
+  return { row, body };
+}
+
+function addText(body, text) {
+  let el = body.querySelector(":scope > .md:last-child");
+  if (!el) { el = document.createElement("div"); el.className = "md"; body.append(el); }
+  el.dataset.raw = (el.dataset.raw || "") + text;
+  renderMarkdown(el, el.dataset.raw);
+}
+
+log.addEventListener("click", (e) => {
+  if (!e.target.classList.contains("copy")) return;
+  navigator.clipboard?.writeText(e.target.parentElement.querySelector("code")?.textContent ?? "");
+  e.target.textContent = "Copied"; setTimeout(() => e.target.textContent = "Copy", 1200);
+});
+$("lightbox").addEventListener("click", () => $("lightbox").style.display = "none");
+
+function fail(text) { const { row, body } = message("assistant"); row.classList.add("error"); body.textContent = text; }
+
+/* ---------- threads ---------- */
+const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+async function loadThreads() {
+  const box = $("threads"); box.textContent = "";
+  let threads = [];
+  try { threads = (await (await api("/api/chat/threads")).json()).threads; } catch { /* keep the list empty */ }
+  const active = store.get("chat-thread");
+  if (!threads.length) { box.innerHTML = '<div class="none">No conversations yet.</div>'; return; }
+  box.insertAdjacentHTML("beforeend", '<div class="label">Recent</div>');
+  for (const t of threads) {
+    const row = document.createElement("div"); row.className = "thread" + (t.id === active ? " active" : "");
+    const open = document.createElement("button"); open.type = "button"; open.className = "open";
+    const title = document.createElement("span"); title.className = "title"; title.textContent = t.title;
+    const when = document.createElement("span"); when.className = "when"; when.textContent = day.format(new Date(t.updated));
+    open.append(title, when); open.addEventListener("click", () => openThread(t.id));
+    const del = document.createElement("button"); del.type = "button"; del.className = "del"; del.textContent = "✕";
+    del.title = "Delete conversation"; del.setAttribute("aria-label", "Delete conversation");
+    del.addEventListener("click", () => removeThread(t.id));
+    row.append(open, del); box.append(row);
+    if (t.id === active) $("heading").textContent = t.title;
+  }
+}
+
+function resetView() {
+  log.textContent = ""; $("empty").style.display = ""; attachments = []; renderPreviews();
+  $("heading").textContent = "Chat"; document.body.classList.remove("menu");
+}
+
+async function openThread(id) {
+  if (busy) return;
+  store.set("chat-thread", id); resetView();
+  await restore(); loadThreads();
+}
+
+function newThread() {
+  if (busy) return;
+  store.set("chat-thread", null); resetView(); loadThreads(); input.focus();
+}
+
+async function removeThread(id) {
+  if (busy || !confirm("Delete this conversation?")) return;
+  try { await api(`/api/chat/${id}`, { method: "DELETE" }); } catch (e) { return fail(e.message); }
+  if (store.get("chat-thread") === id) newThread(); else loadThreads();
+}
+
+async function restore() {
+  try {
+    const { turns } = await (await api(`/api/chat/${await thread()}`)).json();
+    for (const turn of turns) {
+      const { body } = message(turn.role);
+      for (const part of turn.parts) {
+        if (part.type === "text") addText(body, part.text);
+        else if (part.type === "media") body.append(mediaNode(part.uri, part.mime));
+        else if (part.type === "tool") {
+          const card = toolCard(part.id, part.tool, part.arguments); body.append(card);
+          finishTool(card, part.status || "stopped", part.result);
+        }
+      }
+    }
+    scrollDown();
+  } catch (e) { fail(e.message); }
+}
+
+/* ---------- sending ---------- */
+function setBusy(value) {
+  busy = value;
+  send.classList.toggle("stop", value);
+  send.textContent = value ? "■" : "➤";
+  send.title = send.ariaLabel = value ? "Stop" : "Send";
+}
+
+async function submit(text, files) {
+  const user = message("user");
+  if (text) addText(user.body, text);
+  for (const f of files) user.body.append(mediaNode(f.uri, f.mime, f.name));
+
+  const reply = message("assistant");
+  const typing = document.createElement("span"); typing.className = "typing"; typing.innerHTML = "<i></i><i></i><i></i>";
+  reply.body.append(typing);
+  let reasoning = null, reasoningText = "";
+  const tools = new Map();
+  const clear = () => typing.remove();
+  controller = new AbortController();
+
+  try {
+    const response = await api(`/api/chat/${await thread()}`, {
+      method: "POST", signal: controller.signal,
+      body: JSON.stringify({ message: text, model: current()?.id, attachments: files.map(f => f.uri) }),
+    });
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const raw = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+        const name = /^event: (.*)$/m.exec(raw)?.[1];
+        const data = JSON.parse(/^data: (.*)$/m.exec(raw)?.[1] ?? "{}");
+        if (name === "text") { clear(); addText(reply.body, data.text); }
+        else if (name === "reasoning") {
+          if (!reasoning) {
+            reasoning = document.createElement("details"); reasoning.className = "reasoning";
+            reasoning.innerHTML = "<summary>Reasoning</summary><div></div>"; reply.body.prepend(reasoning);
+          }
+          reasoningText += data.text; reasoning.lastChild.textContent = reasoningText;
+        }
+        else if (name === "tool_request") {
+          clear(); const card = toolCard(data.id, data.tool, data.arguments); tools.set(data.id, card); reply.body.append(card);
+        }
+        else if (name === "tool_response") {
+          const card = tools.get(data.id); if (card) finishTool(card, data.status, data.result);
+        }
+        else if (name === "media") { clear(); reply.body.append(mediaNode(data.uri, data.mime)); }
+        else if (name === "event") { const e = document.createElement("div"); e.className = "event"; e.textContent = `• ${data.name}`; reply.body.append(e); }
+        else if (name === "error") { clear(); reply.row.classList.add("error"); reply.body.append(document.createTextNode(data.message)); }
+        scrollDown();
+      }
+    }
+  } catch (e) {
+    clear();
+    if (e.name === "AbortError") {
+      tools.forEach((card) => card.classList.contains("running") && finishTool(card, "stopped", null));
+      const note = document.createElement("div"); note.className = "note"; note.textContent = "Stopped"; reply.body.append(note);
+    } else { reply.row.classList.add("error"); reply.body.append(document.createTextNode(e.message)); }
+  }
+  clear(); controller = null;
+}
+
+async function run() {
+  const text = input.value.trim(), files = attachments;
+  if ((!text && !files.length) || busy) return;
+  const rejected = files.find(f => !accepted(f.mime));
+  if (rejected) return fail(`${current().label} does not accept ${rejected.mime} attachments - remove them or pick another model`);
+  setBusy(true);
+  input.value = ""; input.style.height = "auto"; attachments = []; renderPreviews();
+  await submit(text, files);
+  setBusy(false); input.focus();
+  loadThreads(); // a new conversation shows up with its first message, others move to the top
+}
+
+const stop = () => controller?.abort();
+send.addEventListener("click", () => busy ? stop() : run());
+
+/* ---------- attachments ---------- */
+function renderPreviews() {
+  const box = $("previews"); box.textContent = "";
+  attachments.forEach((f, i) => {
+    const el = document.createElement("div"); el.className = "preview"; el.title = f.name;
+    if (f.mime.startsWith("image/")) { const img = document.createElement("img"); img.src = f.uri; el.append(img); }
+    else el.textContent = f.mime.startsWith("audio/") ? "🎵" : f.mime.startsWith("video/") ? "🎬" : "📄\n" + f.name.slice(0, 12);
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.setAttribute("aria-label", "Remove");
+    x.addEventListener("click", () => { attachments.splice(i, 1); renderPreviews(); });
+    el.append(x); box.append(el);
+  });
+}
+
+function addFiles(files) {
+  for (const file of files) {
+    const mime = file.type || "application/octet-stream";
+    if (!accepted(mime)) { fail(`${current()?.label ?? "This model"} does not accept ${file.name} (${mime})`); continue; }
+    if (file.size > 15 * 1024 * 1024) { fail(`${file.name} is too large (15 MB max)`); continue; }
+    const reader = new FileReader();
+    reader.onload = () => { attachments.push({ uri: reader.result, mime, name: file.name }); renderPreviews(); };
+    reader.readAsDataURL(file);
+  }
+}
+
+$("attach").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", () => { addFiles($("file").files); $("file").value = ""; });
+input.addEventListener("paste", (e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } });
+let depth = 0;
+addEventListener("dragenter", (e) => { if (e.dataTransfer?.types.includes("Files")) { depth++; document.body.classList.add("drag"); } });
+addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("drag"); } });
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", (e) => { e.preventDefault(); depth = 0; document.body.classList.remove("drag"); addFiles(e.dataTransfer.files); });
+
+/* ---------- wiring ---------- */
+$("form").addEventListener("submit", (e) => { e.preventDefault(); run(); });
+input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); run(); } });
+input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = input.scrollHeight + "px"; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("lightbox").style.display = "none"; stop(); } });
+document.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => { input.value = c.textContent; input.focus(); }));
+$("new").addEventListener("click", newThread);
+$("menu").addEventListener("click", () => document.body.classList.add("menu"));
+$("backdrop").addEventListener("click", () => document.body.classList.remove("menu"));
+
+loadModels().then(restore).then(loadThreads).catch((e) => fail(e.message));
+</script>
+</body>
+</html>

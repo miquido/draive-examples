@@ -31,7 +31,7 @@ async def thread_response_stream(
         ):
             async for chunk in Conversation.completion(
                 instructions=Template.of("conversation-response-instructions"),
-                memory=PostgresConversationMemory(thread=thread_id),
+                memory=PostgresConversationMemory.prepare(thread=thread_id),
                 message=await GuardrailsSafety.sanitize(message),
             ):
                 if isinstance(chunk, ConversationEvent):

@@ -11,6 +11,7 @@ from draive import (
     State,
     Step,
     StepState,
+    StepStream,
     Toolbox,
     ctx,
     setup_logging,
@@ -18,7 +19,6 @@ from draive import (
     tool,
 )
 from draive.gemini import Gemini, GeminiConfig
-from draive.steps.types import StepStream
 
 from integrations.pdf import PDFPage, read_pdf
 
@@ -31,7 +31,7 @@ async def processing(
 ) -> None:
     async with ctx.scope(
         "processing",
-        GeminiConfig(model="gemini-3-flash-preview"),
+        GeminiConfig(model="gemini-3.8-flash"),
         disposables=(Gemini(),),
     ):
         result: MultimodalContent = await Step.sequence(
@@ -109,6 +109,10 @@ def preprocessor(
     return processing
 
 
+# Upper bound for the analysis loop, so an unfinished analysis still terminates.
+MAX_ANALYSIS_ITERATIONS: int = 8
+
+
 PAGE_PROCESS_INSTRUCTION: str = """\
 Carefully examine the DOCUMENT, then provide a detailed and complete text representation\
  of the DOCUMENT contents without any additional comments.
@@ -133,7 +137,7 @@ async def consult(
 ) -> MultimodalContent:
     with ctx.updating(
         GeminiConfig(
-            model="gemini-3-flash-preview",
+            model="gemini-3.8-flash",
             thinking_budget=1024,
         )
     ):
@@ -209,6 +213,16 @@ def analysis(subject: str) -> Step:
         state: StepState,
         iteration: int,
     ) -> bool:
+        if iteration >= MAX_ANALYSIS_ITERATIONS:
+            # `Step.loop` bounds nothing by itself - without this the loop runs for as
+            # long as the model keeps consulting instead of calling `finish_analysis`,
+            # which it can do indefinitely
+            ctx.log_warning(
+                f"Analysis did not complete within {MAX_ANALYSIS_ITERATIONS} iterations,"
+                " finishing with the findings gathered so far"
+            )
+            return False
+
         return not analysis_finished
 
     return Step.sequence(

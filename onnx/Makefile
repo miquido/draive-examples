@@ -9,10 +9,10 @@ SOURCES_PATH := src
 -include .env
 
 ifndef UV_VERSION
-	UV_VERSION := 0.10.10
+	UV_VERSION := 0.13.7
 endif
 
-.PHONY: uv_check venv sync lock update format lint example
+.PHONY: uv_check venv sync update format lint example
 
 
 # Check installed UV version and install if needed

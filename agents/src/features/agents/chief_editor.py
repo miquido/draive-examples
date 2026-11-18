@@ -96,7 +96,7 @@ Return only this structure:
 
 
 chief_editor_agent = Agent.generative(
-    name="chief_editor",
+    "chief_editor",
     description="Reviews drafts, rejects unfit ones, and selects the final distinct article batch",
     instructions=CHIEF_EDITOR_INSTRUCTIONS,
 )

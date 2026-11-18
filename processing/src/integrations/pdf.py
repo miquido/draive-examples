@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from draive import (
     File,
-    FileAccess,
+    Files,
     Meta,
     ResourceContent,
     State,
@@ -41,7 +41,7 @@ async def read_pdf(
         data = source
 
     else:
-        async with ctx.disposables(FileAccess.open(source)):
+        async with ctx.disposables(Files.access(source)):
             data = await File.read()
 
     document: PdfDocument = await _read_pdf(data)

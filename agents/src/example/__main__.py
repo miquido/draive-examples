@@ -105,7 +105,7 @@ parser.add_argument(
     default=os.environ.get("PRESS_REVIEW_MODEL_PROVIDER", "openai"),
     help=(
         "AI model provider to use for the workflow, 'gemini' or 'openai'. "
-        "Defaults to PRESS_REVIEW_MODEL_PROVIDER or gemini."
+        "Defaults to PRESS_REVIEW_MODEL_PROVIDER or openai."
     ),
 )
 args = parser.parse_args()

@@ -8,11 +8,17 @@ SOURCES_PATH := src
 # load environment config from .env if able
 -include .env
 
-ifndef UV_VERSION
-	UV_VERSION := 0.10.10
+# a UV_PYTHON set in .env (e.g. UV_PYTHON=3.15.2) selects the interpreter for every uv command -
+# `3.15` alone may resolve to the free-threaded build, which not every dependency ships wheels for
+ifdef UV_PYTHON
+export UV_PYTHON
 endif
 
-.PHONY: uv_check venv sync lock update format lint example
+ifndef UV_VERSION
+	UV_VERSION := 0.13.7
+endif
+
+.PHONY: uv_check venv sync update format lint example
 
 
 # Check installed UV version and install if needed

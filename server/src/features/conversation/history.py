@@ -10,6 +10,6 @@ async def thread_history(
     thread: UUID | str,
     pagination: Pagination,
 ) -> Paginated[ConversationTurn]:
-    return await PostgresConversationMemory(thread=thread).fetch(
+    return await PostgresConversationMemory.prepare(thread=thread).fetch(
         pagination=pagination,
     )

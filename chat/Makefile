@@ -8,8 +8,14 @@ SOURCES_PATH := src
 # load environment config from .env if able
 -include .env
 
+# a UV_PYTHON set in .env (e.g. UV_PYTHON=3.15.2) selects the interpreter for every uv command -
+# `3.15` alone may resolve to the free-threaded build, which not every dependency ships wheels for
+ifdef UV_PYTHON
+export UV_PYTHON
+endif
+
 ifndef UV_VERSION
-	UV_VERSION := 0.10.10
+	UV_VERSION := 0.13.7
 endif
 
 .PHONY: uv_check venv sync update format lint migrations chat docker_run sidekicks
@@ -83,7 +89,7 @@ migrations:
 
 # Run local development chat server
 chat:
-	@python -B -m uvicorn $(SOURCES_PATH).chat:app --reload --host 0.0.0.0 --port $(CHAT_PORT)
+	@python -B -m granian --interface asgi --reload --host 0.0.0.0 --port $(CHAT_PORT) chat:app
 
 # Run all services locally using docker-compose.
 docker_run:

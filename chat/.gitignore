@@ -84,6 +84,5 @@ local_cache/
 embedding_models/
 
 ## Extra
-.files/
 logs.txt
 test-reports
