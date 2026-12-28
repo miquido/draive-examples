@@ -1,21 +1,30 @@
-from collections.abc import Sequence
-from xml.sax.saxutils import quoteattr, unescape  # nosec: B406
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
+from typing import Annotated
+from xml.sax.saxutils import escape, quoteattr, unescape  # nosec: B406
 
 from draive import (
     Agent,
+    Description,
     ModelInput,
     MultimodalContent,
     State,
     Step,
     StepState,
+    ToolOutputChunk,
+    Verifier,
     ctx,
     execute_concurrently,
     step,
+    tool,
 )
 
 from features.tools import PageUnavailable, page_text
 
-__all__ = ("writer_agent",)
+__all__ = (
+    "write_article",
+    "writer_agent",
+)
 
 WRITER_INSTRUCTIONS = """
 <goal>
@@ -141,3 +150,38 @@ writer_agent = Agent.steps(
     agent="writer",
     description="Fetches sources and prepares a structured article draft",
 )
+
+
+class ArticleSource(State, serializable=True):
+    url: Annotated[str, Description("Exact URL of the source, as provided by the curator")]
+    published_at: Annotated[str, Description("YYYY-MM-DD or unknown, as provided by the curator")]
+
+
+def _verify_sources(value: Sequence[ArticleSource]) -> Sequence[ArticleSource]:
+    if not value:
+        raise ValueError("At least one source is required")
+
+    return value
+
+
+# Instead of `writer_agent.as_tool()`, which takes a plain message - the manager happened to only
+# name a topic group there, leaving the writer without sources. Arguments can't be left out.
+@tool(description="Request an article draft from the writer, which knows only what is passed here")
+async def write_article(
+    topic: Annotated[str, "Topic and angle of the article, with its word budget and other notes"],
+    sources: Annotated[
+        Sequence[ArticleSource],
+        Description("All sources of the topic group, the most relevant first"),
+        Verifier(_verify_sources),
+    ],
+) -> AsyncGenerator[ToolOutputChunk]:
+    listed: str = "\n".join(
+        f"<source><url>{escape(source.url)}</url>"
+        f"<published_at>{escape(source.published_at)}</published_at></source>"
+        for source in sources
+    )
+    async with aclosing(
+        writer_agent.call(input=f"{escape(topic)}\n<sources>\n{listed}\n</sources>")
+    ) as draft:
+        async for chunk in draft:
+            yield chunk

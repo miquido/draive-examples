@@ -155,7 +155,21 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     script: dict[str, list[ModelToolRequest | TextContent]] = {
         "Manage press review": [
             call("agent_curator_send", "moon"),
-            call("agent_writer_send", SOURCES),
+            # refused, the manager is told to pass the sources
+            ModelToolRequest.of(
+                "write-1", tool="write_article", arguments={"topic": "Moon landing", "sources": []}
+            ),
+            ModelToolRequest.of(
+                "write-2",
+                tool="write_article",
+                arguments={
+                    "topic": "Moon landing",
+                    "sources": [
+                        {"url": ARTICLE_URL, "published_at": "2026-06-23"},
+                        {"url": "https://news.example/missing", "published_at": "unknown"},
+                    ],
+                },
+            ),
             call("agent_chief_editor_handover", DRAFT),
         ],
         "Prepare and group": [call("agent_searcher_send", "moon"), TextContent.of(SOURCES)],
@@ -181,3 +195,5 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     assert not any(script.values())
     assert "<published_at>2026-06-23</published_at>" in contexts["Prepare and group"]
     assert "The probe has landed" in contexts["Prepare an article"]
+    assert "<published_at>2026-06-23</published_at>" in contexts["Prepare an article"]
+    assert "At least one source is required" in contexts["Manage press review"]

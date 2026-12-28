@@ -2,7 +2,7 @@ from draive import Agent, Toolbox
 
 from features.agents.chief_editor import chief_editor_agent
 from features.agents.curator import curator_agent
-from features.agents.writer import writer_agent
+from features.agents.writer import write_article
 
 __all__ = ("manager_agent",)
 
@@ -84,7 +84,7 @@ manager_agent = Agent.generative(
     instructions=MANAGER_INSTRUCTIONS,
     tools=Toolbox.of(
         curator_agent.as_tool(),
-        writer_agent.as_tool(),
+        write_article,
         chief_editor_agent.as_tool(handling="output"),
         suggesting=32,
     ),
