@@ -18,7 +18,7 @@ async def migration(connection: PostgresConnection) -> None:
     # initial contents, the conversation feature loads both by their identifiers
     await PostgresConfigurationRepository.prepare().define(
         "conversation-response",
-        OpenAIResponsesConfig(model="gpt-5-mini"),
+        OpenAIResponsesConfig(model="gpt-6.1-terra"),
     )
     await PostgresTemplatesRepository.prepare().define(
         TemplateDeclaration.of(

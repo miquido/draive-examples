@@ -420,7 +420,7 @@ def report(result: EvaluatorSuiteResult) -> tuple[bool, str]:
 async def main() -> int:
     async with ctx.scope(
         "evaluation",
-        OpenAIResponsesConfig(model="gpt-5-mini"),
+        OpenAIResponsesConfig(model="gpt-6-luna"),
         disposables=(OpenAI(),),
     ):
         result: EvaluatorSuiteResult = await press_review_suite()

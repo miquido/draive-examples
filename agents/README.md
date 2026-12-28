@@ -37,7 +37,7 @@ python -m example --subject "Your press review subject here" --days-back 7 --lan
 ```
 
 Optional arguments: `--days-back` (default 30), `--language` (default `en-US`), `--country` (default
-`global`), `--articles-target` (default 5), `--model` and `--provider` (default `gpt-5-mini` on
+`global`), `--articles-target` (default 5), `--model` and `--provider` (default `gpt-5.4-mini` on
 `openai`, also set by `PRESS_REVIEW_MODEL` and `PRESS_REVIEW_MODEL_PROVIDER`). Choose both together, a
 model belongs to its provider.
 

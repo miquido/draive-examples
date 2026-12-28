@@ -80,8 +80,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--model",
-        default=getenv_str("PRESS_REVIEW_MODEL", default="gpt-5-mini"),
-        help="Model used by the agents, defaults to PRESS_REVIEW_MODEL or gpt-5-mini",
+        # prompts are tuned to a model - GPT-6 ones follow the review rules of the chief editor so
+        # strictly that no article is left
+        default=getenv_str("PRESS_REVIEW_MODEL", default="gpt-5.4-mini"),
+        help="Model used by the agents, defaults to PRESS_REVIEW_MODEL or gpt-5.4-mini",
     )
     parser.add_argument(
         "--provider",

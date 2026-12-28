@@ -14,7 +14,7 @@ SAMPLE: Final[str] = "Hi, my package was supposed to be here a week ago. Where i
 async def process(ticket: str) -> None:
     async with ctx.scope(
         "triage",
-        OpenAIResponsesConfig(model="gpt-5-mini"),
+        OpenAIResponsesConfig(model="gpt-6.1-terra"),
         # OpenAI provides no model made for decisions, let the generative one make them
         DecisionModel(generating=generate_completion_decisions),
         disposables=(OpenAI(),),

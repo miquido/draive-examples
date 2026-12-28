@@ -32,7 +32,7 @@ _GEMINI_MEDIA: Final[Sequence[str]] = ("image/", "audio/", "video/", "applicatio
 
 MODELS: Final[Sequence[ChatModel]] = (
     ChatModel(
-        identifier="gpt-5-mini", label="GPT-5 mini", provider="openai", accepts=_OPENAI_MEDIA
+        identifier="gpt-6.1-terra", label="GPT-6.1 Terra", provider="openai", accepts=_OPENAI_MEDIA
     ),
     ChatModel(
         identifier="gpt-5.4-mini", label="GPT-5.4 mini", provider="openai", accepts=_OPENAI_MEDIA

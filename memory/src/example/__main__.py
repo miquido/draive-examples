@@ -25,7 +25,7 @@ THREAD: Final[UUID] = UUID("5f0c7c1e-6d0b-4b57-9a53-0d2f3a1c8e44")
 async def work(message: str | None) -> None:
     async with ctx.scope(
         "memory",
-        OpenAIResponsesConfig(model="gpt-5-mini"),
+        OpenAIResponsesConfig(model="gpt-6.1-terra"),
         disposables=(OpenAI(), PostgresConnectionPool()),
     ):
         agent: Agent = stocktaking_agent(PostgresAgentMemory.instance())
