@@ -57,8 +57,8 @@ app: FastAPI = application(
     middleware=(
         Middleware(
             CORSMiddleware,
-            # any page may call the api with a token it has got. Credentials are not allowed - a page
-            # could use the cookies of whoever is visiting it, and nothing here needs them
+            # any page may call the api with a token it has got. Credentials are not allowed,
+            # a page could use the cookies of its visitors and nothing here needs them
             allow_origins=("*",),
             allow_methods=("*",),
             allow_headers=("*",),
