@@ -4,10 +4,14 @@ from typing import Any
 from draive import ctx
 from fastapi import HTTPException, Request, Response
 from fastapi.routing import APIRoute
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from solutions.jwt import JWTForbidden, JWTSessionClaims, JWTUnauthorized, JWTVerification
 
-__all__ = ("JWTAuthorizedAPIRoute",)
+__all__ = (
+    "JWTAuthorizedAPIRoute",
+    "JWTAuthorizedEndpoint",
+)
 
 
 class JWTAuthorizedAPIRoute(APIRoute):
@@ -25,6 +29,17 @@ class JWTAuthorizedAPIRoute(APIRoute):
                 return await route_handler(request)
 
         return authorized_route_handler
+
+
+class JWTAuthorizedEndpoint:
+    """The same for an ASGI endpoint, which is not a handler `JWTAuthorizedAPIRoute` could wrap."""
+
+    def __init__(self, endpoint: ASGIApp) -> None:
+        self._endpoint: ASGIApp = endpoint
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        with ctx.updating(await _session_claims(Request(scope))):
+            await self._endpoint(scope, receive, send)
 
 
 async def _session_claims(request: Request) -> JWTSessionClaims:

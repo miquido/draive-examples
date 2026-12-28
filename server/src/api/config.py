@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Final
 from uuid import uuid4
 
@@ -7,6 +8,7 @@ from draive import (
 )
 
 __all__ = (
+    "MCP_ALLOWED_HOSTS",
     "OTEL_ENVIRONMENT",
     "OTEL_EXPORTER_ENDPOINT",
     "OTEL_SERVICE_INSTANCE_ID",
@@ -33,6 +35,11 @@ SERVER_WORKERS: Final[int] = getenv_int(
 SERVER_THREADS: Final[int] = getenv_int(
     "SERVER_THREADS",
     default=1,
+)
+# names the server is reached by, a request of an MCP client under any other one is refused
+MCP_ALLOWED_HOSTS: Final[Sequence[str]] = tuple(
+    host.strip()
+    for host in getenv_str("MCP_ALLOWED_HOSTS", default="localhost,127.0.0.1,[::1]").split(",")
 )
 OTEL_EXPORTER_ENDPOINT: Final[str | None] = getenv_str("OTEL_EXPORTER_ENDPOINT")
 OTEL_ENVIRONMENT: Final[str] = getenv_str("OTEL_ENVIRONMENT", default="undefined")

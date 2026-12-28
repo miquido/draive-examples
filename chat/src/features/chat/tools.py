@@ -9,9 +9,19 @@ from socket import SOCK_STREAM
 from typing import Annotated
 from urllib.parse import SplitResult, urljoin, urlsplit
 
-from draive import HTTPClient, HTTPResponse, ToolError, asynchronous, ctx, tool
+from draive import (
+    HTTPClient,
+    HTTPResponse,
+    Toolbox,
+    ToolError,
+    ToolsProvider,
+    asynchronous,
+    ctx,
+    tool,
+)
+from draive.mcp import MCPException
 
-__all__ = ("TOOLS",)
+__all__ = ("available_tools",)
 
 HTTP_ERROR_STATUS: int = 400
 HTTP_REDIRECTS: frozenset[int] = frozenset((301, 302, 303, 307, 308))
@@ -206,4 +216,17 @@ async def fetch_page(
         raise ToolError(f"Fetching failed: {str(exc) or type(exc).__name__}") from exc
 
 
-TOOLS = (current_time, calculate, fetch_page)
+_TOOLS = (current_time, calculate, fetch_page)
+
+
+async def available_tools() -> Toolbox:
+    """Tools of the chat, with those of an MCP server when one is configured."""
+    if ctx.contains_state(ToolsProvider):
+        try:
+            # own tools go last, so a remote one can't take the place of any by using its name
+            return await ToolsProvider.toolbox(*_TOOLS)
+
+        except MCPException as exc:
+            ctx.log_warning("Tools of the MCP server are not available", exception=exc)
+
+    return Toolbox.of(_TOOLS)

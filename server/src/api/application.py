@@ -15,7 +15,7 @@ from starlette.middleware import Middleware
 
 from api.config import VERSION
 from api.otel import setup_telemetry
-from api.routes import conversation_router, technical_router
+from api.routes import conversation_router, mcp_router, mcp_server, technical_router
 from solutions.jwt import local_jwt_verification
 
 __all__ = ("app",)
@@ -44,12 +44,14 @@ app: FastAPI = application(
         disposables=(
             OpenAI(),
             PostgresConnectionPool(),
+            mcp_server,
         ),
         # continue incoming traces when exporting is configured, log otherwise
         observability=OpenTelemetry.observability if setup_telemetry() else logger,
     ),
     routers=(
         conversation_router,
+        mcp_router,
         technical_router,
     ),
     middleware=(

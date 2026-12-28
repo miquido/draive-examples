@@ -8,7 +8,7 @@ from joserfc.jwk import KeySet, RSAKey
 from joserfc.jwt import encode
 from starlette.testclient import TestClient
 
-from api.routes import conversation_router, technical_router
+from api.routes import conversation_router, mcp_router, mcp_server, technical_router
 from solutions.jwt import JWTForbidden, local_jwt_verification
 
 KEY: RSAKey = RSAKey.generate_key(2048, {"kid": "test"})
@@ -28,16 +28,24 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("AUTH_TOKEN_SETS", json.dumps(KeySet([KEY]).as_dict(private=False)))
     return TestClient(
         application(
-            ServerContext(local_jwt_verification()),
-            routers=(conversation_router, technical_router),
-        )
+            ServerContext(local_jwt_verification(), disposables=(mcp_server,)),
+            routers=(conversation_router, mcp_router, technical_router),
+        ),
+        base_url="http://localhost",
     )
 
 
 @pytest.mark.parametrize(
-    ("authorization", "status_code"),
+    ("path", "accepted"),
     (
-        (f"Bearer {_token()}", 200),
+        ("/api/v1/conversation/prepare", 200),
+        ("/mcp", 405),  # let in, where only POST is served
+    ),
+)
+@pytest.mark.parametrize(
+    ("authorization", "refused"),
+    (
+        (f"Bearer {_token()}", None),
         (None, 401),
         (_token(), 401),
         ("Bearer invalid", 401),
@@ -47,18 +55,20 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     ),
     ids=("valid", "missing", "not bearer", "malformed", "foreign key", "expired", "no audience"),
 )
-def test_conversation_requires_a_valid_token(
+def test_route_requires_a_valid_token(
     client: TestClient,
     authorization: str | None,
-    status_code: int,
+    refused: int | None,
+    path: str,
+    accepted: int,
 ) -> None:
     with client:
         response = client.get(
-            "/api/v1/conversation/prepare",
+            path,
             headers={"Authorization": authorization} if authorization else {},
         )
 
-    assert response.status_code == status_code
+    assert response.status_code == (refused or accepted)
 
 
 def test_health_is_public(client: TestClient) -> None:

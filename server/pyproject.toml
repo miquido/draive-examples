@@ -7,7 +7,7 @@ name = "assistant"
 version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
-  "draive[openai, httpx, postgres, opentelemetry]~=0.128.0",
+  "draive[openai, httpx, mcp, postgres, opentelemetry]~=0.128.0",
   "fastapi~=0.169",
   "joserfc~=1.8",
 ]

@@ -23,6 +23,8 @@ its own, made to be read and copied from.
 | Typed output - descriptions, constraints, invalid answers | [triage](triage) - `features/ticket.py`, `features/triage.py` |
 | Decisions, routing to a step | [triage](triage) - `features/triage.py` |
 | Agent with memory in Postgres, resuming interrupted work | [memory](memory) - `example/__main__.py`, `features/stocktaking.py` |
+| Serving tools over MCP, behind the authorization of the application | [server](server) - `api/routes/mcp.py`, `features/calendar` |
+| Using tools of an MCP server next to own ones | [chat](chat) - `chat/mcp.py`, `features/chat/tools.py` |
 | Conversation with memory in Postgres | [chat](chat), [server](server) - `features` |
 | Choosing a model at runtime with context presets | [chat](chat) - `chat/providers.py` |
 | Images, documents and other media in messages | [chat](chat) - `chat/routes/conversation.py`, [processing](processing) - `features/transcription.py` |

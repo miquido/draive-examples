@@ -1,6 +1,6 @@
 from logging import getLogger
 
-from draive import getenv_str, setup_logging
+from draive import getenv_bool, getenv_str, setup_logging
 from draive.httpx import HTTPXClient
 from draive.postgres import PostgresConnectionPool
 from draive.starlette import ServerContext
@@ -11,14 +11,21 @@ from starlette.routing import Route
 
 from chat import routes
 from chat.access import Access, AccessMiddleware
+from chat.mcp import mcp_clients
 from chat.providers import disposables, presets
 from chat.views import STYLES
 
 __all__ = ("app",)
 
 # configured before the request context is declared - `setup_logging` disables the
-# loggers predating it, which would silence the one recording the requests
-setup_logging("server")
+# loggers predating it (unless told otherwise), which would silence the one recording the
+# requests and that of granian, telling why the application did not start
+setup_logging(
+    "server",
+    # given explicitly, the default is read before `.env` is loaded
+    debug=getenv_bool("DEBUG_LOGGING", default=__debug__),
+    disable_existing_loggers=False,
+)
 
 app: Starlette = application(
     # declares what the context of each request carries and owns the resources it is
@@ -34,6 +41,7 @@ app: Starlette = application(
             *disposables(),
             HTTPXClient(),  # for the tool reading web pages
             PostgresConnectionPool(),
+            *mcp_clients(),  # tools of another service, when configured
         ),
         observability=getLogger("server"),
     ),

@@ -19,7 +19,7 @@ ifndef UV_VERSION
 	UV_VERSION := 0.14.0
 endif
 
-.PHONY: uv_check venv sync update format lint test api cli migrations docker_run sidekicks
+.PHONY: uv_check venv sync update format lint test api cli token migrations docker_run sidekicks
 
 # Check installed UV version and install if needed
 uv_check:
@@ -100,6 +100,10 @@ cli:
 	else \
 		python -m cli; \
 	fi
+
+# Print a token for another client of the server, valid for a day
+token:
+	@python -c "from cli.jwt import generate_jwt_token; print(generate_jwt_token(24 * 60))"
 
 # Run full service in Docker
 docker_run:

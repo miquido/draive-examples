@@ -7,7 +7,7 @@ name = "chat-example"
 version = "1.0.0"
 requires-python = ">=3.15"
 dependencies = [
-  "draive[openai, gemini, httpx, postgres, starlette]~=0.128.0",
+  "draive[openai, gemini, httpx, mcp, postgres, starlette]~=0.128.0",
   "paive~=0.8.0",
 ]
 

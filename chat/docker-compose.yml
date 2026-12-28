@@ -11,6 +11,9 @@ services:
       context: .
       dockerfile: Dockerfile
       target: chat
+    # an MCP server of another compose project is reached through its published port
+    extra_hosts:
+      - host.docker.internal:host-gateway
     ports:
       - ${CHAT_PORT}:8080
     restart: no
@@ -20,6 +23,8 @@ services:
       CHAT_PASSWORD: ${CHAT_PASSWORD}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-}
+      MCP_SERVER_TOKEN: ${MCP_SERVER_TOKEN:-}
       POSTGRES_DATABASE: ${POSTGRES_DATABASE}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432

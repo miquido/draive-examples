@@ -15,6 +15,7 @@ database, not in the code - templates are cached for up to 10 minutes.
 | Guardrails masking or refusing unsafe messages | `src/api/application.py`, `src/features/conversation/respond.py` |
 | Own replaceable service, without anything of the web | `src/solutions/jwt` |
 | Authorized routes, with claims of the token in the context | `src/api/authorization.py` |
+| Tools served to other applications over MCP, behind the same tokens | `src/api/routes/mcp.py`, `src/features/calendar` |
 | OpenTelemetry, enabled by a single environment variable | `src/api/otel.py` |
 | Testing with a stub model and repositories in memory | `tests` |
 
@@ -45,12 +46,34 @@ the server address). `make sidekicks` and `make api` keep running, use a separat
 - `make test` – runs the tests, without a model or a database.
 - `make api` – starts the FastAPI + Granian server (`python -m api`), perfect for local dev.
 - `make cli` – launches the sample chat client; accepts `THREAD_ID` to resume conversations.
+- `make token` – prints a token for another client of the server, valid for a day.
 - `make docker_run` – rebuilds and runs the API service via Docker Compose; `make sidekicks` brings up Postgres helpers.
 - `make migrations` – executes `python -m migrations` so schema changes stay in sync with Postgres.
 
+## MCP
+
+`POST /mcp` serves tools counting working days over the
+[Model Context Protocol](https://modelcontextprotocol.io) (Streamable HTTP), for any assistant able
+to use them. The tools only calculate - tokens are not bound to users here, so nothing stored by the
+server is available through them.
+
+- `src/features/calendar/tools.py` defines the tools, the same way as for a model used directly.
+- `src/api/routes/mcp.py` makes an `MCPServer` of them and routes to its endpoint.
+- `src/api/application.py` lists that server among the resources of the request context, it does not
+  answer without it.
+
+The [chat](../chat) example is ready to use them, its README tells how to run both. Any other client
+has to speak MCP version `2026-07-28` and send `Authorization: Bearer <token>`, `make token` prints
+one.
+
+The endpoint answers only when it is reached by one of the names in `MCP_ALLOWED_HOSTS` (separated
+by commas, with an optional port), other ones get 421. The default is the local machine, Docker
+Compose adds `host.docker.internal` - set the public name when deploying. Web pages can't call it, a
+request with an `Origin` gets 403.
+
 ## Authorization
 
-- The conversation routes are wrapped with `JWTAuthorizedAPIRoute`, so requests must send `Authorization: Bearer <token>` headers containing RS256 or ES256 JWTs with `iss`, `aud`, and `exp` claims. `/health` is public.
+- The conversation routes are wrapped with `JWTAuthorizedAPIRoute` and the MCP endpoint with `JWTAuthorizedEndpoint`, so requests must send `Authorization: Bearer <token>` headers containing RS256 or ES256 JWTs with `iss`, `aud`, and `exp` claims. `/health` is public.
 - Only the presence of `iss` and `aud` is checked, not their values. To accept tokens of a single issuer or audience pass the expected ones as `claims` of `JWTVerification.verify` in `src/api/authorization.py`.
 - Point the server at your signing keys by setting `AUTH_TOKEN_SETS` to a JSON Web Key Set (see `config/.env.example` for the format). Rotating keys is just a matter of updating that env var and restarting.
 - For the bundled CLI you can either paste a ready-made token into `CLI_API_TOKEN` or let it mint one on the fly by providing `AUTH_TOKEN_PRIVATE_KEY` (PEM string), `AUTH_TOKEN_ISSUER`, and `AUTH_TOKEN_AUDIENCE`.

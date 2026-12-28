@@ -17,7 +17,7 @@ from draive import (
 )
 from draive.postgres import Postgres, PostgresConversationMemory, PostgresRow
 
-from features.chat.tools import TOOLS
+from features.chat.tools import available_tools
 
 __all__ = (
     "chat_history",
@@ -44,7 +44,7 @@ async def chat_stream(
             Conversation.completion(
                 instructions=INSTRUCTION.format(time=datetime.now().isoformat()),
                 message=message,
-                tools=TOOLS,
+                tools=await available_tools(),
                 # recalls the previous turns and remembers the new ones - only once the answer is
                 # complete, a stopped or failed one leaves the thread as it was
                 memory=await _thread_memory(thread),

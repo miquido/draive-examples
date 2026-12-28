@@ -42,7 +42,7 @@ version = "0.1.0"
 source = { editable = "." }
 default-groups = "all"
 dependencies = [
-    { name = "draive", extra = ["httpx", "openai", "opentelemetry", "postgres"] },
+    { name = "draive", extra = ["httpx", "mcp", "openai", "opentelemetry", "postgres"] },
     { name = "fastapi" },
     { name = "joserfc" },
 ]
@@ -65,7 +65,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "draive", extras = ["openai", "httpx", "postgres", "opentelemetry"], specifier = "~=0.128.0" },
+    { name = "draive", extras = ["openai", "httpx", "mcp", "postgres", "opentelemetry"], specifier = "~=0.128.0" },
     { name = "fastapi", specifier = "~=0.169" },
     { name = "granian", marker = "extra == 'server'", specifier = "~=2.8" },
     { name = "joserfc", specifier = "~=1.8" },
@@ -290,6 +290,11 @@ wheels = [
 httpx = [
     { name = "haiway", extra = ["httpx"] },
 ]
+mcp = [
+    { name = "haiway", extra = ["httpx", "starlette"] },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
 openai = [
     { name = "openai" },
 ]
@@ -425,6 +430,9 @@ opentelemetry = [
 ]
 postgres = [
     { name = "asyncpg" },
+]
+starlette = [
+    { name = "starlette" },
 ]
 
 [[package]]
@@ -985,6 +993,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ff/50/0195198eb1d75bab716bb0a813abea4cc394bfa17a92a189f021a34859af/typing_inspection-0.4.5.tar.gz", hash = "sha256:7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7", size = 81194, upload-time = "2026-11-04T14:13:23.774Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl", hash = "sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39", size = 14874, upload-time = "2026-11-04T14:13:22.616Z" },
+]
+
+[[package]]
+name = "uvicorn"
+version = "0.58.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "h11" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a234374ee3ae9ec6b99815cb4cfbec2b9f78f781b749/uvicorn-0.58.0.tar.gz", hash = "sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f", size = 119380, upload-time = "2026-12-16T10:15:27.532Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl", hash = "sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e", size = 89603, upload-time = "2026-12-16T10:15:26.102Z" },
 ]
 
 [[package]]
