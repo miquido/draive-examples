@@ -15,7 +15,7 @@ export UV_PYTHON
 endif
 
 ifndef UV_VERSION
-	UV_VERSION := 0.13.7
+	UV_VERSION := 0.14.0
 endif
 
 .PHONY: uv_check venv sync update format lint example
@@ -55,8 +55,6 @@ venv: uv_check
 	@echo '# Preparing development environment...'
 	@echo '...cloning .env...'
 	@cp -n ./config/.env.example ./.env || :
-	@echo '...preparing git hooks...'
-	@cp -n ./config/pre-push ./.git/hooks/pre-push || :
 	@echo '...preparing venv...'
 	@uv sync --all-groups --all-extras --frozen --reinstall --managed-python
 	@echo '...development environment ready! Activate venv using `. ./.venv/bin/activate`.'
@@ -82,5 +80,6 @@ lint:
 	@ruff check $(SOURCES_PATH) $(TESTS_PATH)
 	@pyright --project ./
 
+# i.e. make example SUBJECT="Your analysis subject here" PDF_PATH="./example.pdf"
 example:
-	@python -B -m example
+	@python -B -m example $(if $(SUBJECT),--subject "$(SUBJECT)") $(if $(PDF_PATH),--pdf-path "$(PDF_PATH)")

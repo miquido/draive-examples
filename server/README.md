@@ -18,7 +18,7 @@ Add `OPENAI_API_KEY` env variable to run using OpenAI services.
 
 ## Make commands
 
-- `make venv` – installs the pinned `uv` version, clones `.env`, prepares git hooks, and syncs a managed Python 3.15 virtualenv.
+- `make venv` – installs the pinned `uv` version, clones `.env`, prepares git hooks (when the example is its own repository), and syncs a managed Python 3.15 virtualenv.
 - `make sync` / `make update` – syncs or upgrades dependencies using `uv` so the lockfile stays authoritative.
 - `make format` – applies Ruff fixes and formatting across `src/`.
 - `make lint` – runs Bandit security checks, Ruff lint, and Pyright type analysis.
@@ -38,7 +38,7 @@ make cli         # chats with the running api
 
 `SERVER_WORKERS` (default 2) and `SERVER_THREADS` (default 1) tune `make api`; the Docker image runs
 granian directly and uses `GRANIAN_WORKERS` instead. The CLI targets `CLI_API_BASE_URL` (defaults to
-the server address).
+the server address). `make sidekicks` and `make api` keep running, use a separate terminal for each.
 
 ## Authorization
 

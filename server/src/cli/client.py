@@ -3,7 +3,7 @@ from typing import Literal
 from uuid import UUID
 
 from draive import State
-from httpx import AsyncClient, Response
+from httpx2 import AsyncClient, EventSource, Response
 
 from cli.config import API_BASE_URL, API_TOKEN
 from cli.jwt import generate_jwt_token
@@ -55,45 +55,24 @@ class APIClient:
             ) as response:
                 response.raise_for_status()
 
-                buffer: str = ""
-                async for chunk in response.aiter_text():
-                    buffer += chunk
-
-                    while "\n\n" in buffer:
-                        event_end = buffer.find("\n\n")
-                        event_data = buffer[:event_end]
-                        buffer = buffer[event_end + 2 :]
-
-                        if not event_data.strip():
-                            continue
-
-                        lines = event_data.strip().split("\n")
-                        event_type: str | None = None
-                        data_content: str = ""
-
-                        for line in lines:
-                            if line.startswith("event: "):
-                                event_type = line[7:]
-
-                            elif line.startswith("data: "):
-                                data_content = line[6:]
-
-                        if event_type == "response":
+                async for event in EventSource(response):
+                    match event.event:
+                        case "response":
                             yield ResponseChunk(
                                 type="assistant",
-                                content=data_content.replace("\\n", "\n"),
+                                content=event.data,
                             )
 
-                        elif event_type == "reasoning":
+                        case "reasoning":
                             yield ResponseChunk(
                                 type="reasoning",
-                                content=data_content.replace("\\n", "\n"),
+                                content=event.data,
                             )
 
-                        elif event_type and data_content:
+                        case other:
                             yield ResponseChunk(
                                 type="event",
-                                content=f"[EVENT {event_type}] {data_content}",
+                                content=f"[EVENT {other}] {event.data}",
                             )
 
 

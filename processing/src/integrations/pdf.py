@@ -41,7 +41,8 @@ async def read_pdf(
         data = source
 
     else:
-        async with ctx.disposables(Files.access(source)):
+        # resolved, as `Files` refuses paths leading through symbolic links (i.e. /tmp on macOS)
+        async with ctx.disposables(Files.access(Path(source).resolve())):
             data = await File.read()
 
     document: PdfDocument = await _read_pdf(data)

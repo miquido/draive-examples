@@ -1,6 +1,6 @@
 from logging import Logger, getLogger
 
-from draive import setup_logging
+from draive import GuardrailsSafety, setup_logging
 from draive.fastapi import ServerContext, application
 from draive.openai import OpenAI
 from draive.opentelemetry import OpenTelemetry
@@ -39,6 +39,8 @@ app: FastAPI = application(
         LocalJWTVerification(),
         PostgresConfigurationRepository.prepare(),
         PostgresTemplatesRepository.prepare(),
+        # mask what the default rules can mask, block the rest
+        GuardrailsSafety("redacting"),
         disposables=(
             OpenAI(),
             PostgresConnectionPool(),

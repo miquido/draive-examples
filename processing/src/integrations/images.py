@@ -29,9 +29,7 @@ def normalized_image(
             else:
                 pil_image = image
 
-            output = BytesIO()
-            pil_image.save(output, format="PNG")
-            image_data = output.getvalue()
+            image_data = _png_data(pil_image)
 
     if pil_image.size[0] > MAX_IMAGE_SIZE[0] or pil_image.size[1] > MAX_IMAGE_SIZE[1]:
         ratio: float = min(
@@ -46,6 +44,7 @@ def normalized_image(
             ),
             Image.Resampling.LANCZOS,
         )
+        image_data = _png_data(pil_image)
 
     while len(image_data) > MAX_IMAGE_BYTES:
         ratio = (MAX_IMAGE_BYTES / len(image_data)) ** 0.5
@@ -58,8 +57,12 @@ def normalized_image(
             Image.Resampling.LANCZOS,
         )
 
-        output = BytesIO()
-        pil_image.save(output, format="PNG")
-        image_data = output.getvalue()
+        image_data = _png_data(pil_image)
 
     return image_data
+
+
+def _png_data(image: Image.Image) -> bytes:
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()

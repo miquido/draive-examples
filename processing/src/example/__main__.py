@@ -77,7 +77,7 @@ def preprocessor(
         async def process_page(page: PDFPage) -> ProcessedPage:
             content: MultimodalContent = await (
                 Step.looping_completion(
-                    instruction=PAGE_PROCESS_INSTRUCTION,
+                    instructions=PAGE_PROCESS_INSTRUCTION,
                     tools=Toolbox.of(
                         previous_page,
                     ),
@@ -138,12 +138,12 @@ async def consult(
     with ctx.updating(
         GeminiConfig(
             model="gemini-3.8-flash",
-            thinking_budget=1024,
+            thinking_level="low",
         )
     ):
         return (
             await Step.generating_completion(
-                instruction=CONSULT_PROCESS_INSTRUCTION,
+                instructions=CONSULT_PROCESS_INSTRUCTION,
                 input=f"<SUBJECT>\n{subject}\n</SUBJECT>\n<CONTEXT>\n{context}\n</CONTEXT>",
             )
             .with_retry(limit=1)
@@ -196,7 +196,7 @@ def analysis(subject: str) -> Step:
 
         yield (
             await Step.looping_completion(
-                instruction=ANALYSIS_PROCESS_INSTRUCTION.format(subject=subject),
+                instructions=ANALYSIS_PROCESS_INSTRUCTION.format(subject=subject),
                 tools=Toolbox.of(
                     read_page,
                     consult,
@@ -214,9 +214,9 @@ def analysis(subject: str) -> Step:
         iteration: int,
     ) -> bool:
         if iteration >= MAX_ANALYSIS_ITERATIONS:
-            # `Step.loop` bounds nothing by itself - without this the loop runs for as
-            # long as the model keeps consulting instead of calling `finish_analysis`,
-            # which it can do indefinitely
+            # `Step.loop` fails when it runs out of its own iterations limit - end before
+            # that to answer with what the model found, even if it keeps consulting
+            # instead of calling `finish_analysis`
             ctx.log_warning(
                 f"Analysis did not complete within {MAX_ANALYSIS_ITERATIONS} iterations,"
                 " finishing with the findings gathered so far"

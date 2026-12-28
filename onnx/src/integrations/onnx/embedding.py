@@ -8,7 +8,14 @@ from typing import Any, cast, override
 
 import numpy as np
 from draive import Embedded, State, TextEmbedding, as_list, ctx
-from tokenizers import AddedToken, Encoding, Tokenizer
+from tokenizers import (
+    AddedToken,
+    CompiledTokenizer,
+    Encoding,
+    Padding,
+    Tokenizer,
+    Truncation,
+)
 
 from integrations.onnx.model import ONNXModel
 from integrations.onnx.types import (
@@ -67,7 +74,7 @@ class ONNXEmbeddingModel(ONNXModel):
             case path:
                 self._tokenizer_path = path
 
-        self._tokenizer: Tokenizer
+        self._tokenizer: CompiledTokenizer
         self._session_lock: Lock = Lock()
 
     @override
@@ -162,7 +169,7 @@ class ONNXEmbeddingModel(ONNXModel):
     ) -> Sequence[Sequence[float]]:
         try:
             # Encode all texts in the batch
-            encodings: list[Encoding] = self._tokenizer.encode_batch(texts)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            encodings: list[Encoding] = self._tokenizer.encode_batch(texts)
             # Prepare batch inputs
             input_ids = np.array([encoding.ids for encoding in encodings])  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
             onnx_input: dict[str, np.ndarray] = {
@@ -244,27 +251,27 @@ def _load_tokenizer_config(model_dir: Path) -> tuple[int, str]:
             )
 
 
-def _load_tokenizer(model_dir: Path) -> Tokenizer:
+def _load_tokenizer(model_dir: Path) -> CompiledTokenizer:
     tokenizer_path = model_dir / "tokenizer.json"
     if not tokenizer_path.exists():
         raise ValueError(f"Missing tokenizer.json at {model_dir}")
 
-    tokenizer = Tokenizer.from_file(str(tokenizer_path))  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
+    tokenizer: Tokenizer = Tokenizer.from_file(tokenizer_path)
 
     max_length, pad_token = _load_tokenizer_config(model_dir)
-    tokenizer.enable_truncation(max_length=max_length)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
-    pad_token_id = _load_pad_token_id(model_dir)
-    tokenizer.enable_padding(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
-        pad_id=pad_token_id,
+    tokenizer.truncation = Truncation(max_length=max_length)
+    tokenizer.padding = Padding(
+        pad_id=_load_pad_token_id(model_dir),
         pad_token=pad_token,
     )
 
     if tokens_map := _load_tokenizer_special_tokens(model_dir):
         for token in tokens_map.values():
             if isinstance(token, str):
-                tokenizer.add_special_tokens([token])  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
+                tokenizer.add_special_tokens([token])
 
             elif isinstance(token, dict):
-                tokenizer.add_special_tokens([AddedToken(**token)])  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
+                tokenizer.add_special_tokens([AddedToken(**token)])  # pyright: ignore[reportUnknownArgumentType]
 
-    return tokenizer  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
+    # encoding is available only on the compiled tokenizer, which ignores any later edits
+    return tokenizer.compile()

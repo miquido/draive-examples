@@ -1,5 +1,6 @@
 import re
 from collections.abc import Sequence
+from xml.sax.saxutils import unescape  # nosec: B406
 
 from draive import (
     Agent,
@@ -95,7 +96,7 @@ async def _prefetch_sources(context: ModelContext) -> ModelContext:
 
     # de-duplicate while preserving the curated order
     urls: list[str] = []
-    for url in _URL_RE.findall(referenced_text):
+    for url in map(unescape, _URL_RE.findall(referenced_text)):  # sources are listed as XML
         if url not in urls:
             urls.append(url)
 

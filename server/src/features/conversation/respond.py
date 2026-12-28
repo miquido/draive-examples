@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from uuid import UUID
 
 from draive import (
@@ -13,6 +13,7 @@ from draive import (
 )
 from draive.openai import OpenAIResponsesConfig
 from draive.postgres import PostgresConversationMemory
+from fastapi.sse import format_sse_event
 
 __all__ = ("thread_response_stream",)
 
@@ -20,7 +21,7 @@ __all__ = ("thread_response_stream",)
 async def thread_response_stream(
     thread_id: UUID,
     message: Multimodal,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[bytes]:
     try:
         async with ctx.scope(
             "thread_response_stream",
@@ -32,32 +33,42 @@ async def thread_response_stream(
             async for chunk in Conversation.completion(
                 instructions=Template.of("conversation-response-instructions"),
                 memory=PostgresConversationMemory.prepare(thread=thread_id),
-                message=await GuardrailsSafety.sanitize(message),
+                message=(await GuardrailsSafety.sanitize(message)).content,
             ):
                 if isinstance(chunk, ConversationEvent):
-                    response_chunk: str = (
-                        chunk.content.to_str() if chunk.content is not None else "N/A"
+                    yield format_sse_event(
+                        event="event",
+                        data_str=chunk.content.to_str() if chunk.content is not None else "N/A",
                     )
-                    yield f"event: event\ndata: {response_chunk}\n\n"
 
                 elif isinstance(chunk, ModelReasoningChunk):
-                    response_chunk: str = chunk.reasoning_chunk.to_str()
-                    yield f"event: reasoning\ndata: {response_chunk}\n\n"
+                    yield format_sse_event(
+                        event="reasoning",
+                        data_str=chunk.reasoning_chunk.to_str(),
+                    )
 
                 else:
-                    response_chunk: str = chunk.to_str()
-                    yield f"event: response\ndata: {response_chunk}\n\n"
+                    yield format_sse_event(
+                        event="response",
+                        data_str=chunk.to_str(),
+                    )
 
     except GuardrailsException as exc:
-        yield "event: response\ndata: \\nResponse has been blocked due to safety reasons\n\n"
         ctx.log_error(
             "Response guardrails failure",
             exception=exc,
-        )  # finish withouit exception - ends the stream
+        )
+        yield format_sse_event(
+            event="response",
+            data_str="\nResponse has been blocked due to safety reasons",
+        )  # finish without exception - ends the stream
 
-    except BaseException as exc:
-        yield "event: exception\ndata: Unexpected error\n\n"
+    except Exception as exc:  # cancellation has to propagate, there is no one to respond to
         ctx.log_error(
             "Response exception",
             exception=exc,
-        )  # finish withouit exception - ends the stream
+        )
+        yield format_sse_event(
+            event="exception",
+            data_str="Unexpected error",
+        )  # finish without exception - ends the stream

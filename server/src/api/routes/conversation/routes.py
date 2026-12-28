@@ -1,8 +1,8 @@
 from uuid import UUID, uuid4
 
-from draive import ConversationTurn, Paginated, Pagination, ctx
+from draive import ConversationTurn, MultimodalContent, Paginated, Pagination, ctx
+from draive.fastapi import StreamResponse
 from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse, Response
 
@@ -56,7 +56,7 @@ class ConversationThreadRequest(BaseModel):
     path="/conversation/{thread_id}/respond",
     description="Respond to a message within conversation thread.",
     tags=["conversation"],
-    response_class=StreamingResponse,
+    response_class=StreamResponse,
     responses={
         200: {
             "description": "Server-Sent Events stream of thread message response",
@@ -72,7 +72,7 @@ class ConversationThreadRequest(BaseModel):
 async def respond(
     thread_id: UUID,
     request: ConversationThreadRequest,
-) -> StreamingResponse:
+) -> StreamResponse:
     ctx.log_info(f"...responding in thread ({thread_id})...")
     ctx.record_info(
         metric="conversation.thread.message",
@@ -81,7 +81,7 @@ async def respond(
         attributes={"thread_id": str(thread_id)},
     )
 
-    return StreamingResponse(
+    return StreamResponse(
         thread_response_stream(
             thread_id=thread_id,
             message=request.message,
@@ -96,7 +96,16 @@ async def respond(
     tags=["conversation"],
     status_code=200,
     responses={
-        200: {"description": "Access current messages within conversation thread"},
+        200: {
+            "description": "Page of the most recent thread messages in chronological order,"
+            " `pagination_token` accesses the preceding page and is null when there is none",
+            "content": {
+                "application/json": {
+                    "example": '{\n"pagination_token": "UUID",\n'
+                    '"messages": [{"role": "user", "content": "Hello!"}]\n}'
+                }
+            },
+        },
         401: {"description": "Unauthorized"},
         403: {"description": "Forbidden"},
         500: {"description": "Internal server error"},
@@ -116,13 +125,21 @@ async def history(
     return JSONResponse(
         status_code=200,
         content={
-            "pagination_token": history.token,
+            "pagination_token": str(history.token) if history.token is not None else None,
             "messages": [
                 {
-                    "role": element.turn,
-                    "content": element.content,
+                    "role": turn.turn,
+                    "content": content,
                 }
-                for element in history
+                for turn in history
+                # turns made only of tool events or reasoning have no message to present
+                if (content := _text_content(turn))
             ],
         },
+    )
+
+
+def _text_content(turn: ConversationTurn) -> str:
+    return "".join(
+        element.to_str() for element in turn.content if isinstance(element, MultimodalContent)
     )

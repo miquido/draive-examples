@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 
+from draive import getenv_str
 from joserfc.jwk import JWKRegistry
 from joserfc.jwt import encode as encode_jwt
 
-from cli.config import AUTH_TOKEN_AUDIENCE, AUTH_TOKEN_ISSUER, AUTH_TOKEN_PRIVATE_KEY
+from cli.config import AUTH_TOKEN_AUDIENCE, AUTH_TOKEN_ISSUER
 
 __all__ = ("generate_jwt_token",)
 
@@ -23,7 +24,8 @@ def generate_jwt_token(
             "jti": f"cli-{int(time_now.timestamp())}",
         },
         key=JWKRegistry.import_key(
-            AUTH_TOKEN_PRIVATE_KEY.replace("\\n", "\n"),
+            # required only here - a ready-made `CLI_API_TOKEN` needs no key
+            getenv_str("AUTH_TOKEN_PRIVATE_KEY", required=True).replace("\\n", "\n"),
             key_type="RSA",
         ),
     )

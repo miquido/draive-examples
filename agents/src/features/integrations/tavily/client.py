@@ -136,25 +136,30 @@ class Tavily:
         *,
         url: str,
     ) -> str:
-        response: HTTPResponse = await HTTPClient.post(
-            url=self._config.extract_url,
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-            },
-            body=json.dumps(
-                {
-                    "urls": [url],
-                    "extract_depth": self._config.extract_depth,
-                    "format": "text",
-                    "include_images": False,
-                    "include_favicon": False,
-                    "timeout": self._config.timeout,
-                }
-            ).encode(),
-            timeout=self._config.timeout,
-            follow_redirects=True,
-        )
+        response: HTTPResponse
+        try:
+            response = await HTTPClient.post(
+                url=self._config.extract_url,
+                headers={
+                    "Authorization": f"Bearer {self._api_key}",
+                    "Content-Type": "application/json",
+                },
+                body=json.dumps(
+                    {
+                        "urls": [url],
+                        "extract_depth": self._config.extract_depth,
+                        "format": "text",
+                        "include_images": False,
+                        "include_favicon": False,
+                        "timeout": self._config.timeout,
+                    }
+                ).encode(),
+                timeout=self._config.timeout,
+                follow_redirects=True,
+            )
+
+        except Exception as exc:
+            raise TavilyError(f"Tavily extract failed: {exc}") from exc
 
         if response.status_code >= _HTTP_ERROR_STATUS:
             raise TavilyError(f"Tavily extract failed with HTTP status {response.status_code}")

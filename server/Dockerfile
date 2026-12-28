@@ -15,7 +15,7 @@ RUN apt-get update && \
   xz-utils && \
   rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /usr/local/bin/
 
 RUN mkdir -p /var/cache/uv && uv python install 3.15
 

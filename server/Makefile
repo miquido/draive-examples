@@ -15,7 +15,7 @@ export UV_PYTHON
 endif
 
 ifndef UV_VERSION
-	UV_VERSION := 0.13.7
+	UV_VERSION := 0.14.0
 endif
 
 .PHONY: uv_check venv sync update format lint api cli migrations docker_run sidekicks
@@ -55,7 +55,8 @@ venv: uv_check
 	@echo '...cloning .env...'
 	@cp -n ./config/.env.example ./.env || :
 	@echo '...preparing git hooks...'
-	@cp -n ./config/pre-push ./.git/hooks/pre-push || :
+	@# only when used as a standalone repository - the hook expects `.venv` in its root
+	@[ ! -d ./.git ] || cp -n ./config/pre-push ./.git/hooks/pre-push || :
 	@echo '...preparing venv...'
 	@uv sync --all-groups --all-extras --frozen --reinstall --managed-python
 	@echo '...development environment ready! Activate venv using `. ./.venv/bin/activate`.'

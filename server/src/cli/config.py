@@ -7,7 +7,6 @@ __all__ = (
     "API_TOKEN",
     "AUTH_TOKEN_AUDIENCE",
     "AUTH_TOKEN_ISSUER",
-    "AUTH_TOKEN_PRIVATE_KEY",
     "SERVER_HOST",
     "SERVER_PORT",
 )
@@ -28,10 +27,6 @@ API_BASE_URL: Final[str] = getenv_str(
 )
 API_TOKEN: Final[str | None] = getenv_str(
     "CLI_API_TOKEN",
-)
-AUTH_TOKEN_PRIVATE_KEY: Final[str] = getenv_str(
-    "AUTH_TOKEN_PRIVATE_KEY",
-    required=True,
 )
 AUTH_TOKEN_ISSUER: Final[str] = getenv_str(
     "AUTH_TOKEN_ISSUER",

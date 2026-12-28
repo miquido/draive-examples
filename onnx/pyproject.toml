@@ -1,12 +1,12 @@
 [build-system]
-requires = ["uv_build>=0.13.7,<0.14.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [project]
 name = "onnx-example"
 version = "0.1.0"
-requires-python = ">=3.14"
-dependencies = ["draive~=0.118.0", "onnxruntime~=1.32", "tokenizers~=0.23"]
+requires-python = ">=3.14,<3.15" # onnxruntime ships no Python 3.15 wheels yet
+dependencies = ["draive~=0.118.0", "onnxruntime~=1.32", "tokenizers~=1.0"]
 
 [project.urls]
 Homepage = "https://miquido.com"
@@ -19,7 +19,7 @@ dev = [
 ]
 
 [tool.uv]
-required-version = ">=0.13.7,<0.14"
+required-version = ">=0.14.0,<0.15"
 default-groups = "all"
 
 [tool.uv.build-backend]

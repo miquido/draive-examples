@@ -1,4 +1,5 @@
 import re
+from xml.sax.saxutils import unescape  # nosec: B406
 
 __all__ = ("render_press_review",)
 
@@ -39,7 +40,7 @@ def render_press_review(text: str) -> str:
         lines: list[str] = [f"## {title}"]
         for source in _SOURCE_RE.findall(raw):
             url_match = _URL_RE.search(source)
-            url = url_match.group(1).strip() if url_match else ""
+            url = unescape(url_match.group(1)).strip() if url_match else ""
             if not url:
                 continue
 
