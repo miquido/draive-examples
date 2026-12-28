@@ -1,35 +1,46 @@
 # Draive Examples
 
-Examples of [draive](https://github.com/miquido/draive) library usage.
+Examples of building with [draive](https://github.com/miquido/draive) - each one a small project of
+its own, made to be read and copied from.
 
-Each example is a standalone project with its own `Makefile`, `pyproject.toml` and `uv.lock`.
-Run `make venv` inside an example directory to install the pinned `uv`, copy `config/.env.example`
-to `.env` and prepare a virtual environment. Examples use draive 0.128 on Python 3.15, except ONNX
-which stays on draive 0.118 / Python 3.14 until onnxruntime ships Python 3.15 wheels.
+| Example | What it is | Start reading at |
+| --- | --- | --- |
+| [agents](agents) | press review written by a team of agents | `agents/src/features/agents/manager.py` |
+| [chat](chat) | web chat with tools and attachments, rendered with [paive](https://github.com/miquido/paive) | `chat/src/features/chat/conversation.py` |
+| [processing](processing) | analysis of a PDF document in steps | `processing/src/example/__main__.py` |
+| [server](server) | template of a chat API with a CLI client | `server/src/api/application.py` |
+| [onnx](onnx) | text embedding with a local model | `onnx/src/integrations/onnx.py` |
 
-## Agents
+## Where to find
 
-Multi-agent press review - agents search the web (Tavily), curate, write and edit a review of
-a given subject. Includes an evaluation suite scoring the reviews with LLM judges.
+| Feature | Example |
+| --- | --- |
+| Agents calling agents, handing over the output | [agents](agents) - `features/agents` |
+| Tools, telling the model about errors | [chat](chat) - `features/chat/tools.py`, [processing](processing) - `features/analysis.py` |
+| Steps - sequences, loops, conditions, artifacts | [processing](processing) - `features`, [agents](agents) - `features/agents/writer.py` |
+| Conversation with memory in Postgres | [chat](chat), [server](server) - `features` |
+| Choosing a model at runtime with context presets | [chat](chat) - `chat/providers.py` |
+| Images, documents and other media in messages | [chat](chat) - `chat/routes/conversation.py`, [processing](processing) - `features/transcription.py` |
+| Evaluation with LLM judges and labeled cases | [agents](agents) - `features/agents/evaluation` |
+| Guardrails on messages of users | [server](server) - `features/conversation/respond.py` |
+| Prompts and model configuration kept in Postgres | [server](server) - `migrations/postgres`, `features/conversation/respond.py` |
+| Integrating a service of your own | [agents](agents) - `integrations/tavily`, [server](server) - `solutions/jwt` |
+| Providing a model of your own | [onnx](onnx) - `integrations/onnx.py` |
+| Starlette and FastAPI applications, streamed responses | [chat](chat) - `chat/application.py`, [server](server) - `api` |
+| OpenTelemetry | [server](server) - `api/otel.py` |
+| Tests without a real model, web or database | `tests` of each example |
 
-## Chat
+Paths are relative to `src` of the example.
 
-Locally running chat with a frontend rendered by the server with paive on Starlette. Allows selecting
-from OpenAI and Gemini models, streams responses with tool calls and accepts image, audio, video, PDF
-and text attachments. Conversations are kept in Postgres.
+## Running
 
-## ONNX
+Each example has its own `Makefile`, `pyproject.toml` and `uv.lock`. Run `make venv` inside of its
+directory to install `uv` when it is missing or older than 0.14, copy `config/.env.example` to `.env` and prepare a virtual
+environment, then activate it with `. ./.venv/bin/activate`. In all of them `make format`, `make lint`
+and `make test` do what they say.
 
-Custom embedding model running locally with onnx.
-
-## Processing
-
-Example of multi-stage data pipeline - analysis of a PDF document with Gemini.
-
-## Server
-
-Backend-only AI server template - FastAPI on Granian with a streaming chat endpoint, JWT
-authorization, Postgres, OpenTelemetry, Docker setup and a CLI client.
+Examples use draive 0.128 on Python 3.15, except ONNX which stays on draive 0.118 and Python 3.14
+until onnxruntime ships Python 3.15 wheels.
 
 ## License
 

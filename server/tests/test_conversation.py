@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,6 +16,7 @@ from draive import (
     GuardrailsSafety,
     ModelReasoning,
     ModelReasoningChunk,
+    ModelToolRequest,
     MultimodalContent,
     Paginated,
     Pagination,
@@ -26,8 +27,8 @@ from draive import (
 from draive.openai import OpenAIResponsesConfig
 from httpx2 import AsyncClient, MockTransport, Request, Response
 
-from api.routes.conversation import routes
-from cli import client
+from api.routes import conversation as routes
+from cli import chat, client
 from features.conversation import respond
 
 THREAD: UUID = uuid4()
@@ -71,16 +72,20 @@ async def test_history_presents_text_messages_with_pagination_token(
 
 async def _streamed(
     monkeypatch: pytest.MonkeyPatch,
-    *chunks: TextContent | ModelReasoningChunk | Exception,
+    *chunks: TextContent | ModelReasoningChunk | ModelToolRequest | Exception,
 ) -> list[tuple[str, str]]:
     """Chunks received by the CLI client for the model output streamed by the server."""
 
+    remaining = iter(chunks)
+
     async def generating(**_: Any) -> AsyncGenerator[Any]:
-        for chunk in chunks:
+        for chunk in remaining:
             if isinstance(chunk, Exception):
                 raise chunk
 
             yield chunk
+            if isinstance(chunk, ModelToolRequest):
+                return  # goes on in the next completion, after the tool
 
     def prepare(thread: UUID) -> ConversationMemory:
         return ConversationMemory.volatile()
@@ -150,3 +155,38 @@ async def test_response_stream_reports_failure(
         ("assistant", "Partial"),
         ("event", "[EVENT exception] Unexpected error"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_response_stream_names_tool_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request, response, answer = await _streamed(
+        monkeypatch,
+        ModelToolRequest.of("1", tool="missing"),
+        TextContent.of("Done"),
+    )
+
+    assert request[0] == response[0] == "event"
+    assert request[1].startswith("tool_request {")
+    assert response[1].startswith("tool_response {")
+    assert answer == ("assistant", "Done")
+
+
+@pytest.mark.asyncio
+async def test_cli_prints_each_event_in_its_own_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async def chunks() -> AsyncIterator[client.ResponseChunk]:
+        yield client.ResponseChunk(type="reasoning", content="Let me ")
+        yield client.ResponseChunk(type="reasoning", content="check")
+        yield client.ResponseChunk(type="event", content="tool_request")
+        yield client.ResponseChunk(type="event", content="tool_response")
+        yield client.ResponseChunk(type="assistant", content="It is ")
+        yield client.ResponseChunk(type="assistant", content="noon")
+
+    await chat._print_response(chunks())
+
+    assert capsys.readouterr().out == (
+        "\n-Assistant-\n\n> Let me check\n| tool_request\n| tool_response\n---\nIt is noon\n\n"
+    )

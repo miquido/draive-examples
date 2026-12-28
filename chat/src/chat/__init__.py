@@ -1,6 +1,6 @@
 from draive import load_env
 
-load_env()  # load env first if needed
+load_env()  # before anything reads the environment
 
 from chat.application import app
 

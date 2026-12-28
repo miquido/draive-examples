@@ -11,12 +11,7 @@ from cli.jwt import generate_jwt_token
 __all__ = (
     "APIClient",
     "ResponseChunk",
-    "SessionInfo",
 )
-
-
-class SessionInfo(State):
-    session_id: UUID
 
 
 class ResponseChunk(State):
@@ -66,6 +61,12 @@ class APIClient:
                         case "reasoning":
                             yield ResponseChunk(
                                 type="reasoning",
+                                content=event.data,
+                            )
+
+                        case "event":
+                            yield ResponseChunk(
+                                type="event",
                                 content=event.data,
                             )
 

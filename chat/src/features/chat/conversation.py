@@ -1,12 +1,12 @@
-from collections.abc import Sequence
-from contextlib import aclosing
+from collections.abc import Iterable, Sequence
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from draive import (
     Conversation,
     ConversationAssistantTurn,
+    ConversationMemory,
     ConversationOutputStream,
     ConversationTurn,
     ConversationUserTurn,
@@ -40,18 +40,38 @@ async def chat_stream(
 ) -> ConversationOutputStream:
     # the scope named after a model enters the context preset selecting it
     async with ctx.scope(model):
-        # the memory recalls the previous turns of the thread and remembers the new ones - only
-        # once the answer is complete, a stopped or failed one leaves the thread as it was
-        async with aclosing(
+        async with ctx.closing(
             Conversation.completion(
                 instructions=INSTRUCTION.format(time=datetime.now().isoformat()),
                 message=message,
                 tools=TOOLS,
-                memory=PostgresConversationMemory.prepare(thread=thread),
+                # recalls the previous turns and remembers the new ones - only once the answer is
+                # complete, a stopped or failed one leaves the thread as it was
+                memory=await _thread_memory(thread),
             )
         ) as stream:
             async for chunk in stream:
                 yield chunk
+
+
+async def _thread_memory(thread: UUID, /) -> ConversationMemory:
+    memory: ConversationMemory = PostgresConversationMemory.prepare(thread=thread)
+    continued: bool = bool((await chat_history(thread, limit=1)).items)
+
+    async def remember(turns: Iterable[ConversationTurn], **extra: Any) -> None:
+        # deleted while it was answered - storing the answer would bring the thread back. Only
+        # deleting it in the very moment between this check and storing still does
+        if continued and not (await chat_history(thread, limit=1)).items:
+            ctx.log_info(f"Thread {thread} was deleted, its last answer is not stored")
+            return
+
+        await memory.remember(*turns, **extra)
+
+    return ConversationMemory(
+        fetching=memory.fetch,
+        recalling=memory.recall,
+        remembering=remember,
+    )
 
 
 async def chat_history(

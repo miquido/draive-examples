@@ -25,33 +25,41 @@ async def thread_response_stream(
     try:
         async with ctx.scope(
             "thread_response_stream",
+            # the model and instructions are read from the repositories of the server context, so
+            # they may be changed without deploying it again
             await OpenAIResponsesConfig.load(
                 identifier="conversation-response",
                 required=True,
             ),
         ):
-            async for chunk in Conversation.completion(
-                instructions=Template.of("conversation-response-instructions"),
-                memory=PostgresConversationMemory.prepare(thread=thread_id),
-                message=(await GuardrailsSafety.sanitize(message)).content,
-            ):
-                if isinstance(chunk, ConversationEvent):
-                    yield format_sse_event(
-                        event="event",
-                        data_str=chunk.content.to_str() if chunk.content is not None else "N/A",
-                    )
+            # closed also when the client disconnects, which stops the model and its tools
+            async with ctx.closing(
+                Conversation.completion(
+                    instructions=Template.of("conversation-response-instructions"),
+                    # stores the message and its response once the response is complete
+                    memory=PostgresConversationMemory.prepare(thread=thread_id),
+                    message=(await GuardrailsSafety.sanitize(message)).content,
+                )
+            ) as stream:
+                async for chunk in stream:
+                    if isinstance(chunk, ConversationEvent):
+                        content: str = chunk.content.to_str() if chunk.content is not None else ""
+                        yield format_sse_event(
+                            event="event",
+                            data_str=f"{chunk.event} {content}".rstrip(),
+                        )
 
-                elif isinstance(chunk, ModelReasoningChunk):
-                    yield format_sse_event(
-                        event="reasoning",
-                        data_str=chunk.reasoning_chunk.to_str(),
-                    )
+                    elif isinstance(chunk, ModelReasoningChunk):
+                        yield format_sse_event(
+                            event="reasoning",
+                            data_str=chunk.reasoning_chunk.to_str(),
+                        )
 
-                else:
-                    yield format_sse_event(
-                        event="response",
-                        data_str=chunk.to_str(),
-                    )
+                    else:
+                        yield format_sse_event(
+                            event="response",
+                            data_str=chunk.to_str(),
+                        )
 
     except GuardrailsException as exc:
         ctx.log_error(

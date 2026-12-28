@@ -1,88 +1,98 @@
-import ipaddress
 import re
-from typing import Annotated
-from urllib.parse import urlparse
-from xml.sax.saxutils import escape  # nosec: B405 B406
+from collections.abc import Mapping
+from ipaddress import ip_address
+from typing import Final
+from urllib.parse import SplitResult, urlsplit
 
 from bs4 import BeautifulSoup, Tag
-from draive import HTTPClient, HTTPResponse, tool
+from draive import HTTPClient, HTTPClientError, HTTPResponse, asynchronous
 
-from features.integrations.tavily import TavilyError, TavilySearch
+from integrations.tavily import TavilyError, TavilySearch
 
 __all__ = (
-    "fetch_web_content",
-    "web_content",
+    "PageUnavailable",
+    "page_text",
 )
 
 
-@tool(description="Fetch a web page content")
-async def web_content(
-    url: Annotated[str, "Full url of requested web page"],
-) -> str:
-    return await fetch_web_content(url)
+class PageUnavailable(Exception):
+    """Raised when there is no text of a page to use."""
 
 
-async def fetch_web_content(url: str) -> str:
-    """Fetch and extract readable article text for a single URL.
+async def page_text(url: str) -> str:
+    """Readable text of an article, read from its page or by Tavily when the page gives none."""
+    if not _is_public(url):
+        raise PageUnavailable("Only public http(s) urls are allowed")
 
-    Returns a `<content url="..." status="success|error">...</content>` block
-    and never raises, so it can be used both as a model tool and for the
-    writer's automatic source pre-fetching.
-    """
-    if not _is_fetchable_url(url):
-        return (
-            f'<content url="{_escape_attr(url)}" status="error">'
-            "Only public HTTP article URLs are allowed</content>"
-        )
-
-    soup: BeautifulSoup
     try:
         response: HTTPResponse = await HTTPClient.get(
             url=url,
-            headers=BROWSER_HEADERS,
-            timeout=DEFAULT_REQUEST_TIMEOUT,
+            headers=_BROWSER_HEADERS,
+            timeout=_REQUEST_TIMEOUT,
             follow_redirects=True,
         )
+        if response.status_code >= _HTTP_ERROR_STATUS:
+            raise PageUnavailable(f"Page access failed with status {response.status_code}")
 
-        if response.status_code >= HTTP_ERROR_STATUS:
-            return (
-                f'<content url="{_escape_attr(url)}" status="error">'
-                f"Content access failed with status code: {response.status_code}</content>"
-            )
+        # text of anything but html is not recognized, it is left to Tavily
+        if "html" in response.headers.get("content-type", "html").lower():
+            if text := await _html_text(await response.body()):
+                return text
 
-        soup: BeautifulSoup = _removing_noise(
-            BeautifulSoup(
-                _checked_response_content(response, body=await response.body()),
-                "html.parser",
-            )
-        )
+    except HTTPClientError:
+        pass  # Tavily may still have it
 
-    except Exception as exc:
-        return await _render_with_tavily_fallback(
-            url,
-            message=f"Content access failed: {exc}",
-        )
+    try:
+        return _trimmed(await TavilySearch.extract(url=url))
 
-    content: str = _extract_article_content(soup)
-    if len(content) < MIN_CONTENT_TEXT_LENGTH:
-        content = _extract_full_page_content(soup)
-
-    if content:
-        return f'<content url="{_escape_attr(url)}" status="success">{content}</content>'
-
-    else:
-        return await _render_with_tavily_fallback(
-            url,
-            message="Page access succeeded but no usable page text was extracted",
-        )
+    except TavilyError as exc:
+        raise PageUnavailable(f"Page has no readable text: {exc}") from exc
 
 
-HTTP_ERROR_STATUS = 400
-DEFAULT_REQUEST_TIMEOUT = 20.0
-MAX_RESPONSE_BYTES = 2_000_000
-MIN_CONTENT_TEXT_LENGTH = 200
-RETRYABLE_HTTP_STATUSES = {401, 403, 406, 409, 429}
-BLOCKED_SELECTOR = ",".join(
+def _is_public(url: str) -> bool:
+    # the urls come from a model, which must not reach into the network this runs in. Names are
+    # not resolved here - the chat example checks also where they lead, as servers should
+    try:
+        parts: SplitResult = urlsplit(url)
+
+    except ValueError:
+        return False
+
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+
+    host: str = parts.hostname.rstrip(".")
+    if host == "localhost" or host.endswith((".local", ".internal")):
+        return False
+
+    try:
+        address = ip_address(host)
+        return address.is_global and not address.is_multicast
+
+    except ValueError:
+        return True  # a name, not an address
+
+
+@asynchronous  # parsing takes long enough to hold everything else running
+def _html_text(body: bytes) -> str | None:
+    if _BLOCK_PAGE_PATTERN.search(body[:50_000].decode(errors="ignore")):
+        return None  # asks to prove being human instead of showing the article
+
+    soup: BeautifulSoup = BeautifulSoup(body, "html.parser")
+    for tag in (*soup.select(_BLOCKED_SELECTOR), *soup.find_all(_is_noise)):
+        tag.decompose()
+
+    text: str = _article_text(soup)
+    if len(text) < _MIN_TEXT_LENGTH:
+        text = _trimmed(_tag_text(soup.body or soup))
+
+    return text or None
+
+
+_HTTP_ERROR_STATUS: Final[int] = 400
+_REQUEST_TIMEOUT: Final[float] = 20.0
+_MIN_TEXT_LENGTH: Final[int] = 200
+_BLOCKED_SELECTOR: Final[str] = ",".join(
     (
         "script",
         "style",
@@ -102,48 +112,48 @@ BLOCKED_SELECTOR = ",".join(
         "[aria-modal='true']",
     )
 )
-NOISE_PATTERN = re.compile(
+_NOISE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(cookie|consent|subscribe|newsletter|related|recommend|share|social|"
-    r"advert|ads?|promo|banner|breadcrumb|comment|outbrain|taboola|popup|modal|"
+    r"advert|(?<![a-z])ads?(?![a-z])|promo|banner|breadcrumb|comment|outbrain|taboola|popup|modal|"
     r"sidebar|widget|top-news|filed-under|disclosure|author-box|social-share)",
     re.IGNORECASE,
 )
-CANDIDATE_SELECTORS = (
-    "article",
-    "main",
-    "[role='main']",
-    ".article",
-    ".article-body",
-    ".article-content",
-    ".article__content",
-    ".article-body-content",
-    ".story-body",
-    ".story-content",
-    ".entry-content",
-    ".post-content",
-    ".post-body",
-    ".main-content",
-    ".ArticleBody",
-    "[itemprop='articleBody']",
-    "[data-testid='article-body']",
-    "[data-component='text-block']",
+_ARTICLE_SELECTOR: Final[str] = ",".join(
+    (
+        "article",
+        "main",
+        "[role='main']",
+        ".article",
+        ".article-body",
+        ".article-content",
+        ".article__content",
+        ".article-body-content",
+        ".story-body",
+        ".story-content",
+        ".entry-content",
+        ".post-content",
+        ".post-body",
+        ".main-content",
+        ".ArticleBody",
+        "[itemprop='articleBody']",
+        "[data-testid='article-body']",
+        "[data-component='text-block']",
+    )
 )
-WHITESPACE_PATTERN = re.compile(r"\n{3,}")
-INLINE_WHITESPACE_PATTERN = re.compile(r"[^\S\n]+")
-POST_ARTICLE_PATTERN = re.compile(
+_POST_ARTICLE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\n(?:watch this video on youtube|browse through more resources|"
     r"filed under|disclosure:|primary sidebar|top news|guides|apple news|"
     r"android news|technology news)\b.*",
     re.IGNORECASE | re.DOTALL,
 )
-BLOCK_PAGE_PATTERN = re.compile(
+_BLOCK_PAGE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(access denied|forbidden|enable javascript|verify you are human|captcha|"
     r"attention required|request blocked|security check|cf-browser-verification|"
     r"please turn javascript on|bot detection)",
     re.IGNORECASE,
 )
-
-BROWSER_HEADERS = {
+# many publishers refuse anything which does not look like a browser
+_BROWSER_HEADERS: Final[Mapping[str, str]] = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -159,214 +169,49 @@ BROWSER_HEADERS = {
     "Upgrade-Insecure-Requests": "1",
 }
 
-RETRY_HEADERS = {
-    **BROWSER_HEADERS,
-    "Accept-Language": "en-US,en;q=0.8",
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
-    "Sec-Fetch-User": "?1",
-}
-
-
-def _normalized_plain_text(text: str) -> str:
-    collapsed_inline = INLINE_WHITESPACE_PATTERN.sub(" ", text)
-    return WHITESPACE_PATTERN.sub("\n\n", collapsed_inline).strip()
-
-
-def _escape_attr(value: str) -> str:
-    return escape(value, {'"': "&quot;"})
-
-
-def _render_result(
-    url: str,
-    *,
-    status: str,
-    content: str,
-) -> str:
-    return f'<content url="{_escape_attr(url)}" status="{_escape_attr(status)}">{content}</content>'
-
-
-def _is_blocked_hostname(hostname: str) -> bool:
-    normalized: str = hostname.strip().lower().rstrip(".")
-    if not normalized:
-        return True
-
-    if normalized == "localhost":
-        return True
-
-    if normalized.endswith((".local", ".internal")):
-        return True
-
-    try:
-        address = ipaddress.ip_address(normalized)
-
-    except ValueError:
-        return False
-
-    return bool(
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_multicast
-        or address.is_reserved
-        or address.is_unspecified
-    )
-
-
-def _is_fetchable_url(url: str) -> bool:
-    try:
-        parsed_url = urlparse(url.strip())
-
-    except Exception:
-        return False
-
-    return parsed_url.scheme.startswith("http") and not _is_blocked_hostname(
-        parsed_url.hostname or ""
-    )
-
-
-def _normalized_text(tag: Tag) -> str:
-    text: str = tag.get_text(separator="\n", strip=True)
-    return _normalized_plain_text(text)
-
-
-def _trim_post_article_sections(text: str) -> str:
-    return POST_ARTICLE_PATTERN.sub("", text).strip()
-
 
 def _is_noise(tag: Tag) -> bool:
-    attr_value: str = " ".join(
+    described: str = " ".join(
         value if isinstance(value, str) else " ".join(value)
         for value in (tag.get("class"), tag.get("id"), tag.get("role"), tag.get("aria-label"))
         if value
     )
-    return bool(attr_value and NOISE_PATTERN.search(attr_value))
+    return _NOISE_PATTERN.search(described) is not None
 
 
-def _removing_noise(soup: BeautifulSoup) -> BeautifulSoup:
-    for blocked in soup.select(BLOCKED_SELECTOR):
-        blocked.decompose()
+def _article_text(soup: BeautifulSoup) -> str:
+    article: Tag | None = max(soup.select(_ARTICLE_SELECTOR), key=_article_score, default=None)
+    if article is None or _article_score(article) <= 0:
+        return ""
 
-    for tag in soup.find_all(_is_noise):
-        tag.decompose()
-
-    return soup
+    return _trimmed(_tag_text(article))
 
 
-def _candidate_score(tag: Tag) -> tuple[float, int]:
+def _article_score(tag: Tag) -> float:
+    """How much a tag looks like an article - text in paragraphs, not links, headings or lists."""
     text: str = tag.get_text(separator=" ", strip=True)
-    text_length: int = len(text)
-    if text_length < MIN_CONTENT_TEXT_LENGTH:
-        return (0.0, text_length)
+    if len(text) < _MIN_TEXT_LENGTH:
+        return 0
 
-    link_text_length: int = sum(
+    links_length: int = sum(
         len(link.get_text(separator=" ", strip=True)) for link in tag.find_all("a")
     )
-    link_density: float = link_text_length / max(text_length, 1)
-    paragraph_count: int = len(tag.find_all("p"))
-    sentence_count: int = len(re.findall(r"[.!?]", text))
-    heading_count: int = len(tag.find_all(re.compile(r"^h[1-6]$")))
-    list_item_count: int = len(tag.find_all("li"))
-    div_count: int = len(tag.find_all("div"))
-    score: float = (
-        text_length
-        + paragraph_count * 120
-        + sentence_count * 20
-        - link_density * 1200
-        - heading_count * 120
-        - list_item_count * 18
-        - max(div_count - paragraph_count * 2, 0) * 4
-    )
-    return (score, text_length)
-
-
-def _extract_article_content(soup: BeautifulSoup) -> str:
-    candidates: list[Tag] = []
-    seen: set[int] = set()
-    for selector in CANDIDATE_SELECTORS:
-        for tag in soup.select(selector):
-            if id(tag) not in seen:
-                seen.add(id(tag))
-                candidates.append(tag)
-
-    if not candidates:
-        return ""
-
-    best = max(candidates, key=_candidate_score)
-    score, _ = _candidate_score(best)
-    if score <= 0:
-        return ""
-
-    return _trim_post_article_sections(_normalized_text(best))
-
-
-def _extract_full_page_content(soup: BeautifulSoup) -> str:
-    body = soup.body
-    if body is not None:
-        return _trim_post_article_sections(_normalized_text(body))
-
-    return _trim_post_article_sections(_normalized_text(soup))
-
-
-def _is_html_response(response: HTTPResponse) -> bool:
-    content_type = (response.headers.get("content-type", "") or "").lower()
-    if not content_type:
-        return True
-
-    return any(marker in content_type for marker in ("text/html", "application/xhtml+xml"))
-
-
-def _looks_like_block_page(body: bytes) -> bool:
-    sample = body[:50_000].decode("utf-8", errors="ignore")
-    return bool(sample and BLOCK_PAGE_PATTERN.search(sample))
-
-
-async def _render_with_tavily_fallback(
-    url: str,
-    *,
-    message: str,
-) -> str:
-    try:
-        raw_content = await TavilySearch.extract(url=url)
-
-    except TavilyError as exc:
-        return _render_result(
-            url,
-            status="error",
-            content=f"{message}; {exc}",
-        )
-
-    tavily_content = _trim_post_article_sections(_normalized_plain_text(raw_content))
-    if tavily_content:
-        return _render_result(
-            url,
-            status="success",
-            content=tavily_content,
-        )
-
-    return _render_result(
-        url,
-        status="error",
-        content=message,
+    paragraphs: int = len(tag.find_all("p"))
+    return (
+        len(text)
+        + paragraphs * 120
+        + len(re.findall(r"[.!?]", text)) * 20
+        - links_length / len(text) * 1200
+        - len(tag.find_all(re.compile(r"^h[1-6]$"))) * 120
+        - len(tag.find_all("li")) * 18
+        - max(len(tag.find_all("div")) - paragraphs * 2, 0) * 4
     )
 
 
-def _checked_response_content(
-    response: HTTPResponse,
-    *,
-    body: bytes,
-) -> bytes:
-    if response.status_code >= HTTP_ERROR_STATUS:
-        raise Exception(f"Content access failed with HTTP status {response.status_code}")
+def _tag_text(tag: Tag) -> str:
+    return tag.get_text(separator="\n", strip=True)
 
-    if not _is_html_response(response):
-        raise Exception("Page access succeeded but the response was not HTML content")
 
-    if not body:
-        raise Exception("Page access succeeded but the response body was empty")
-
-    if _looks_like_block_page(body):
-        raise Exception("Page access was blocked by the publisher anti-bot protection")
-
-    return body
+def _trimmed(text: str) -> str:
+    collapsed: str = re.sub(r"\n{3,}", "\n\n", re.sub(r"[^\S\n]+", " ", text))
+    return _POST_ARTICLE_PATTERN.sub("", collapsed).strip()

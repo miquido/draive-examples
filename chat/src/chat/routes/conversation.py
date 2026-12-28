@@ -1,6 +1,5 @@
 import re
 from collections.abc import AsyncGenerator, Iterator, Mapping, Sequence
-from contextlib import aclosing
 from time import monotonic
 from typing import Final
 from uuid import UUID, uuid4
@@ -205,7 +204,7 @@ def _attached(file: UploadedFile, model: ChatModel, /, *, position: int) -> Chat
 
 
 async def _events(answer: AsyncGenerator[Node], /) -> AsyncGenerator[Node | ServerEvent]:
-    async with aclosing(ui.chat_stream(answer)) as items:
+    async with ctx.closing(ui.chat_stream(answer)) as items:
         async for item in items:
             yield item
 
@@ -233,7 +232,7 @@ async def _answer(
     yield views.answer_item(shown[0], id=views.answer_id(key, 0))
     ending: views.Ending | None = None
     try:
-        async with aclosing(_blocks(chat_stream(thread, message, model.identifier))) as stream:
+        async with ctx.closing(_blocks(chat_stream(thread, message, model.identifier))) as stream:
             async for blocks in stream:
                 items: Sequence[views.AnswerItem] = views.unfinished(blocks)
                 for index, item in _changes(shown, items):
@@ -273,7 +272,7 @@ async def _blocks(
     blocks: Sequence[ChatBlock] = ()
     resumed: float = 0  # when the next text is due, the first one at once
     try:
-        async with aclosing(stream):
+        async with ctx.closing(stream):
             async for chunk in stream:
                 blocks = extended(blocks, chunk)
                 if isinstance(chunk, TextContent | ModelReasoningChunk) and monotonic() < resumed:

@@ -1,10 +1,9 @@
-from asyncio import to_thread
 from hashlib import scrypt, sha256
 from hmac import compare_digest, new
 from time import time
 from typing import Final, Self
 
-from draive import State, ctx
+from draive import State, asynchronous, ctx
 from paive import Endpoint, address, update
 from paive.markup import htmx
 from starlette.requests import Request
@@ -44,7 +43,7 @@ class Access(State):
 
     async def accepts(self, password: str, /) -> bool:
         return self.key is not None and compare_digest(
-            await to_thread(_derived, password),
+            await asynchronous(_derived)(password),
             self.key,
         )
 

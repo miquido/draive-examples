@@ -1,10 +1,11 @@
-from asyncio import gather, run
+from asyncio import run
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from sys import exit as sys_exit
 from time import perf_counter
 
-from draive import State, ctx
+from draive import State, ctx, gather, load_env
 from draive.evaluation import (
     EvaluationReference,
     EvaluationScoreValue,
@@ -416,23 +417,19 @@ def report(result: EvaluatorSuiteResult) -> tuple[bool, str]:
     return passed, "\n".join((header, *accuracy_lines, *detection_lines, *timing_lines))
 
 
+async def main() -> int:
+    async with ctx.scope(
+        "evaluation",
+        OpenAIResponsesConfig(model="gpt-5-mini"),
+        disposables=(OpenAI(),),
+    ):
+        result: EvaluatorSuiteResult = await press_review_suite()
+        print(evaluation_report(result))
+        gate_passed, gate_report = report(result)
+        print(f"\n{gate_report}")
+        return 0 if gate_passed else 1
+
+
 if __name__ == "__main__":
-    from sys import exit as sys_exit
-
-    from draive import load_env
-
     load_env()
-
-    async def main() -> int:
-        async with ctx.scope(
-            "evaluation",
-            OpenAIResponsesConfig(model="gpt-5-mini"),
-            disposables=(OpenAI(),),
-        ):
-            result = await press_review_suite()
-            print(evaluation_report(result))
-            gate_passed, gate_report = report(result)
-            print(f"\n{gate_report}")
-            return 0 if gate_passed else 1
-
     sys_exit(run(main()))

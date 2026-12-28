@@ -1,68 +1,30 @@
 from io import BytesIO
+from typing import Final
 
-from PIL import Image
+from PIL.Image import Image, Resampling
 
-__all__ = ["normalized_image"]
+__all__ = ("image_png",)
 
-MAX_IMAGE_BYTES = 3 * 1000 * 1000  # it used to be 5MB but having a margin by rounding
-MAX_IMAGE_SIZE = (2048, 2048)
+# what models accept, with a margin - larger images are refused or scaled down by the provider
+_MAX_SIZE: Final[tuple[int, int]] = (2048, 2048)
+_MAX_BYTES: Final[int] = 3_000_000
 
 
-def normalized_image(
-    image: Image.Image | bytes,
-    /,
-) -> bytes:
-    image_data: bytes
-    pil_image: Image.Image
-    match image:
-        case bytes() as data:
-            pil_image = Image.open(BytesIO(data))
-            if pil_image.mode == "RGBA":
-                pil_image = pil_image.convert("RGB")
-
-            image_data = data
-
-        case image:
-            if image.mode == "RGBA":
-                pil_image = image.convert("RGB")
-
-            else:
-                pil_image = image
-
-            image_data = _png_data(pil_image)
-
-    if pil_image.size[0] > MAX_IMAGE_SIZE[0] or pil_image.size[1] > MAX_IMAGE_SIZE[1]:
-        ratio: float = min(
-            MAX_IMAGE_SIZE[0] / pil_image.size[0],
-            MAX_IMAGE_SIZE[1] / pil_image.size[1],
+def image_png(image: Image, /) -> bytes:
+    """PNG of the image, scaled down to what models accept."""
+    scaled: Image = image.copy()
+    scaled.thumbnail(_MAX_SIZE, Resampling.LANCZOS)
+    while len(data := _png(scaled)) > _MAX_BYTES:
+        ratio: float = (_MAX_BYTES / len(data)) ** 0.5
+        scaled = scaled.resize(
+            (int(scaled.width * ratio), int(scaled.height * ratio)),
+            Resampling.LANCZOS,
         )
 
-        pil_image = pil_image.resize(
-            (
-                int(pil_image.size[0] * ratio),
-                int(pil_image.size[1] * ratio),
-            ),
-            Image.Resampling.LANCZOS,
-        )
-        image_data = _png_data(pil_image)
-
-    while len(image_data) > MAX_IMAGE_BYTES:
-        ratio = (MAX_IMAGE_BYTES / len(image_data)) ** 0.5
-
-        pil_image = pil_image.resize(
-            (
-                int(pil_image.size[0] * ratio),
-                int(pil_image.size[1] * ratio),
-            ),
-            Image.Resampling.LANCZOS,
-        )
-
-        image_data = _png_data(pil_image)
-
-    return image_data
+    return data
 
 
-def _png_data(image: Image.Image) -> bytes:
-    output = BytesIO()
+def _png(image: Image, /) -> bytes:
+    output: BytesIO = BytesIO()
     image.save(output, format="PNG")
     return output.getvalue()

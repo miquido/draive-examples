@@ -1,8 +1,8 @@
-from features.tools.pages import fetch_web_content, web_content
-from features.tools.tavily import tavily_news_search
+from features.tools.news import search_news
+from features.tools.pages import PageUnavailable, page_text
 
 __all__ = (
-    "fetch_web_content",
-    "tavily_news_search",
-    "web_content",
+    "PageUnavailable",
+    "page_text",
+    "search_news",
 )

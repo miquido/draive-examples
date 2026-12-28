@@ -16,7 +16,7 @@ from starlette.middleware import Middleware
 from api.config import VERSION
 from api.otel import setup_telemetry
 from api.routes import conversation_router, technical_router
-from solutions.jwt import LocalJWTVerification
+from solutions.jwt import local_jwt_verification
 
 __all__ = ("app",)
 
@@ -36,7 +36,7 @@ app: FastAPI = application(
     # built from - `application` installs its lifespan and the context middleware,
     # which enters a scope per request and answers with its trace headers
     ServerContext(
-        LocalJWTVerification(),
+        local_jwt_verification(),
         PostgresConfigurationRepository.prepare(),
         PostgresTemplatesRepository.prepare(),
         # mask what the default rules can mask, block the rest

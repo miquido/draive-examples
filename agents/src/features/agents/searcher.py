@@ -1,6 +1,6 @@
 from draive import Agent, Toolbox
 
-from features.tools import tavily_news_search
+from features.tools import search_news
 
 __all__ = ("searcher_agent",)
 
@@ -57,7 +57,7 @@ searcher_agent = Agent.generative(
     description="Finds relevant leads and sources given the topic, locale and time period.",
     instructions=SEARCHER_INSTRUCTIONS,
     tools=Toolbox.of(
-        tavily_news_search,
+        search_news,
         suggesting=True,
     ),
 )

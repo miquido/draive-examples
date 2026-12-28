@@ -1,33 +1,29 @@
-# AI server
+# Server
 
-Example of AI server exposing a chat feature.
+A template of an AI server: a chat API with streamed responses, authorization, telemetry and Docker
+setup, without a frontend. Shows how to build a service whose prompts and models are changed in the
+database, not in the code - templates are cached for up to 10 minutes.
 
-Add `OPENAI_API_KEY` env variable to run using OpenAI services.
+## What it shows
 
-## Template highlights
+| Feature | Where |
+| --- | --- |
+| Request context with its resources, put together in one place | `src/api/application.py` |
+| Conversation with memory in Postgres, streamed as Server-Sent Events | `src/features/conversation/respond.py` |
+| Model configuration and prompt templates loaded from Postgres | `src/features/conversation/respond.py` |
+| Migrations - the schema comes with draive, the initial contents are defined here | `src/migrations/postgres` |
+| Guardrails masking or refusing unsafe messages | `src/api/application.py`, `src/features/conversation/respond.py` |
+| Own replaceable service, without anything of the web | `src/solutions/jwt` |
+| Authorized routes, with claims of the token in the context | `src/api/authorization.py` |
+| OpenTelemetry, enabled by a single environment variable | `src/api/otel.py` |
+| Testing with a stub model and repositories in memory | `tests` |
 
-- 100% Python stack with a modern `pyproject.toml` targeting Python 3.15, linters, formatters, and helpful `make`/CLI commands already wired up.
-- Backend-only template: no UI assets, just a FastAPI application you can extend with your own functionality.
-- Includes a minimal chat endpoint that streams tokens so you can see how to build assistant-like experiences.
-- Serves HTTP traffic through FastAPI running on the high-performance Granian worker.
-- Ships with a CLI that lets you hit the sample chat flow directly from your terminal.
-- `Dockerfile` and `docker-compose.yml` are ready for local runs and container-based deployments out of the box.
-- Postgres-backed conversation memory, model configurations and prompt templates - `make migrations` creates the tables and seeds the default configuration and templates (`src/migrations/postgres`).
-- JWT-based authorization is built in: drop your JWK set into `AUTH_TOKEN_SETS` and the conversation routes will enforce Bearer tokens automatically (`/health` stays public).
-- Adding OpenTelemetry is as simple as defining a single environment variable pointing to your OTEL exporter URL.
+## Setup
 
-## Make commands
+Run `make venv` and activate the environment with `. ./.venv/bin/activate`. Fill `.env` with
+`OPENAI_API_KEY`.
 
-- `make venv` – installs the pinned `uv` version, clones `.env`, prepares git hooks (when the example is its own repository), and syncs a managed Python 3.15 virtualenv.
-- `make sync` / `make update` – syncs or upgrades dependencies using `uv` so the lockfile stays authoritative.
-- `make format` – applies Ruff fixes and formatting across `src/`.
-- `make lint` – runs Bandit security checks, Ruff lint, and Pyright type analysis.
-- `make api` – starts the FastAPI + Granian server (`python -m api`), perfect for local dev.
-- `make cli` – launches the sample chat client; accepts `THREAD_ID` to resume conversations.
-- `make docker_run` – rebuilds and runs the API service via Docker Compose; `make sidekicks` brings up Postgres helpers.
-- `make migrations` – executes `python -m migrations` so schema changes stay in sync with Postgres.
-
-## Running locally
+## Running
 
 ```
 make sidekicks   # starts Postgres with docker compose
@@ -40,9 +36,22 @@ make cli         # chats with the running api
 granian directly and uses `GRANIAN_WORKERS` instead. The CLI targets `CLI_API_BASE_URL` (defaults to
 the server address). `make sidekicks` and `make api` keep running, use a separate terminal for each.
 
+## Make commands
+
+- `make venv` – installs `uv` when it is missing or older than 0.14, clones `.env`, prepares git hooks (when the example is its own repository), and syncs a managed Python 3.15 virtualenv.
+- `make sync` / `make update` – syncs or upgrades dependencies using `uv` so the lockfile stays authoritative.
+- `make format` – applies Ruff fixes and formatting.
+- `make lint` – runs Bandit security checks, Ruff lint, and Pyright type analysis.
+- `make test` – runs the tests, without a model or a database.
+- `make api` – starts the FastAPI + Granian server (`python -m api`), perfect for local dev.
+- `make cli` – launches the sample chat client; accepts `THREAD_ID` to resume conversations.
+- `make docker_run` – rebuilds and runs the API service via Docker Compose; `make sidekicks` brings up Postgres helpers.
+- `make migrations` – executes `python -m migrations` so schema changes stay in sync with Postgres.
+
 ## Authorization
 
 - The conversation routes are wrapped with `JWTAuthorizedAPIRoute`, so requests must send `Authorization: Bearer <token>` headers containing RS256 or ES256 JWTs with `iss`, `aud`, and `exp` claims. `/health` is public.
+- Only the presence of `iss` and `aud` is checked, not their values. To accept tokens of a single issuer or audience pass the expected ones as `claims` of `JWTVerification.verify` in `src/api/authorization.py`.
 - Point the server at your signing keys by setting `AUTH_TOKEN_SETS` to a JSON Web Key Set (see `config/.env.example` for the format). Rotating keys is just a matter of updating that env var and restarting.
 - For the bundled CLI you can either paste a ready-made token into `CLI_API_TOKEN` or let it mint one on the fly by providing `AUTH_TOKEN_PRIVATE_KEY` (PEM string), `AUTH_TOKEN_ISSUER`, and `AUTH_TOKEN_AUDIENCE`.
-- Custom clients only need to generate a compatible JWT (matching the issuer/audience and any extra claims you enforce) and include it in the `Authorization` header, making it easy to hook the template into your own IAM or identity provider.
+- Custom clients only need to generate a compatible JWT with all of these claims and include it in the `Authorization` header, making it easy to hook the template into your own IAM or identity provider.

@@ -1,76 +1,63 @@
 import json
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Mapping
 
 from draive import getenv_str
+from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
-from joserfc.jwt import ClaimsOption
-from joserfc.jwt import Token as JWTToken
-from starlette.requests import Request
+from joserfc.jwt import ClaimsOption, JWTClaimsRegistry, Token, decode
 
 from solutions.jwt.state import JWTVerification
-from solutions.jwt.types import JWTUnauthorized
-from solutions.jwt.validator import validated_token
+from solutions.jwt.types import JWTForbidden, JWTSessionClaims, JWTUnauthorized
 
-__all__ = ("LocalJWTVerification",)
+__all__ = ("local_jwt_verification",)
 
 
-def LocalJWTVerification() -> JWTVerification:
+def local_jwt_verification() -> JWTVerification:
+    """Verification with the public keys from `AUTH_TOKEN_SETS`, without asking any service."""
     try:
-        key_set: KeySet = KeySet.import_key_set(
-            json.loads(
-                getenv_str(
-                    "AUTH_TOKEN_SETS",
-                    required=True,
-                )
-            )
+        keys: KeySet = KeySet.import_key_set(
+            json.loads(getenv_str("AUTH_TOKEN_SETS", required=True)),
         )
 
     except Exception as exc:
         raise ValueError("Invalid auth configuration format") from exc
 
-    async def verifier(
-        request: Request,
-        claims: Mapping[str, str] | None = None,
-    ) -> Mapping[str, Any]:
-        authorization_header: str | None = request.headers.get("Authorization")
-        if authorization_header is None:
-            raise JWTUnauthorized("Missing authorization token")
+    async def verifying(
+        token: str,
+        /,
+        *,
+        claims: Mapping[str, str],
+    ) -> JWTSessionClaims:
+        try:
+            decoded: Token = decode(
+                token,
+                key=keys,
+                algorithms=["ES256", "RS256"],
+            )
 
-        authorization_parts: Sequence[str] = authorization_header.split()
-        if len(authorization_parts) != 2 or authorization_parts[0] != "Bearer":  # noqa: PLR2004
-            raise JWTUnauthorized("Invalid authorization token")
+        except JoseError as exc:
+            raise JWTUnauthorized("Token is not valid") from exc
 
-        jwt_token: JWTToken = validated_token(
-            token=authorization_parts[-1],
-            key=key_set,
-            claims={
-                "exp": ClaimsOption(
-                    essential=True,
-                    allow_blank=False,
-                ),
-                "iss": ClaimsOption(
-                    essential=True,
-                    allow_blank=False,
-                ),
-                "aud": ClaimsOption(
-                    essential=True,
-                    allow_blank=False,
-                ),
-                **(
-                    {
-                        key: ClaimsOption(
-                            essential=True,
-                            allow_blank=False,
-                            value=value,
-                        )
-                        for key, value in claims.items()
-                    }
-                    if claims
-                    else {}
-                ),
-            },
-        )
-        return jwt_token.claims
+        try:
+            JWTClaimsRegistry(
+                now=None,
+                leeway=0,
+                **{
+                    # these have to be there, their values are checked only when requested
+                    **dict.fromkeys(
+                        ("exp", "iss", "aud"),
+                        ClaimsOption(essential=True, allow_blank=False),
+                    ),
+                    **{
+                        claim: ClaimsOption(essential=True, allow_blank=False, value=value)
+                        for claim, value in claims.items()
+                    },
+                },
+            ).validate(decoded.claims)
 
-    return JWTVerification(jwt_verifying=verifier)
+        except JoseError as exc:
+            raise JWTForbidden("Token claims do not allow the access") from exc
+
+        return JWTSessionClaims(claims=decoded.claims)
+
+    return JWTVerification(verifying=verifying)

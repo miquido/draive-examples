@@ -1,110 +1,49 @@
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from uuid import uuid4
+from typing import Final
 
-from draive import (
-    File,
-    Files,
-    Meta,
-    ResourceContent,
-    State,
-    asynchronous,
-    ctx,
-)
+from draive import Files, ResourceContent, State, asynchronous
 from PIL.Image import Image
 from pypdfium2 import PdfDocument, PdfPage
 
-from integrations.images import normalized_image
+from integrations.images import image_png
 
-__all__ = [
+__all__ = (
     "PDFPage",
     "read_pdf",
-]
+)
+
+_RENDER_SCALE: Final[float] = 300 / 72  # 300 DPI, pdf units are 1/72 of an inch
 
 
 class PDFPage(State):
-    page: int
     text: str
-    render: ResourceContent | None
-    meta: Meta
+    render: ResourceContent
 
 
-async def read_pdf(
-    source: Path | str | bytes,
-    /,
-    *,
-    name: str | None = None,
-    render: bool,
-) -> AsyncGenerator[PDFPage]:
-    data: bytes
-    if isinstance(source, bytes):
-        data = source
+async def read_pdf(path: Path | str, /) -> AsyncGenerator[PDFPage]:
+    """Pages of the document, each read once it is asked for."""
+    # resolved, as `Files` refuses paths leading through symbolic links (i.e. /tmp on macOS)
+    async with Files.access(Path(path).resolve()) as file:
+        document: PdfDocument = PdfDocument(await file.read())
 
-    else:
-        # resolved, as `Files` refuses paths leading through symbolic links (i.e. /tmp on macOS)
-        async with ctx.disposables(Files.access(Path(source).resolve())):
-            data = await File.read()
+    try:
+        for index in range(len(document)):
+            yield await _read_page(document[index])
 
-    document: PdfDocument = await _read_pdf(data)
-    document_name: str = name or uuid4().hex
-    total_pages: int = len(document)
-
-    for page_number in range(total_pages):
-        yield await _read_pdf_page(
-            document[page_number],
-            document_name=document_name,
-            page_number=page_number,
-            dpi=300,
-            render=render,
-        )
+    finally:
+        document.close()
 
 
-@asynchronous
-def _read_pdf(
-    pdf: bytes,
-    /,
-) -> PdfDocument:
-    return PdfDocument(pdf)
-
-
-@asynchronous
-def _read_pdf_page(
-    page: PdfPage,
-    /,
-    *,
-    document_name: str,
-    page_number: int,
-    dpi: int,
-    render: bool,
-) -> PDFPage:
-    # Extract page text, normalize whitespace and trim
-
-    page_text: str = " ".join((page.get_textpage().get_text_bounded()).split())  # pyright: ignore[reportUnknownMemberType]
-
-    if render:
-        page_image: Image = page.render(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-            # Calculate scale factor based on DPI (72 is the default PDF DPI)
-            scale=dpi / 72.0,  # pyright: ignore[reportArgumentType]
-            rotation=0,
-        ).to_pil()
-
-        return PDFPage(
-            page=page_number,
-            render=ResourceContent.of(
-                normalized_image(page_image),  # pyright: ignore[reportUnknownArgumentType]
-                mime_type="image/png",
-                meta={
-                    "page_number": int(page_number),
-                },
-            ),
-            text=page_text,
-            meta=Meta.of({"document": document_name}),
-        )
-
-    else:
-        return PDFPage(
-            page=page_number,
-            render=None,
-            text=page_text,
-            meta=Meta.of({"document": document_name}),
-        )
+@asynchronous  # rendering takes long enough to hold everything else running
+def _read_page(page: PdfPage, /) -> PDFPage:
+    # pypdfium2 has incomplete types
+    text: str = page.get_textpage().get_text_bounded()  # pyright: ignore[reportUnknownMemberType]
+    image: Image = page.render(scale=_RENDER_SCALE).to_pil()  # pyright: ignore
+    return PDFPage(
+        text=" ".join(text.split()),
+        render=ResourceContent.of(
+            image_png(image),  # pyright: ignore[reportUnknownArgumentType]
+            mime_type="image/png",
+        ),
+    )

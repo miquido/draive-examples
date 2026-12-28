@@ -1,9 +1,7 @@
 from collections.abc import Mapping
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from draive import State
-from starlette.requests import Request
-from typing_extensions import runtime
 
 __all__ = (
     "JWTForbidden",
@@ -13,22 +11,24 @@ __all__ = (
 )
 
 
-@runtime
-class JWTVerifying(Protocol):
-    async def __call__(
-        self,
-        request: Request,
-        claims: Mapping[str, str] | None = None,
-    ) -> Mapping[str, Any]: ...
+class JWTUnauthorized(Exception):
+    """Raised when a token is not signed by any of the known keys."""
+
+
+class JWTForbidden(Exception):
+    """Raised when claims of a properly signed token do not allow the access."""
 
 
 class JWTSessionClaims(State):
     claims: Mapping[str, Any]
 
 
-class JWTUnauthorized(Exception):
-    pass
-
-
-class JWTForbidden(Exception):
-    pass
+@runtime_checkable
+class JWTVerifying(Protocol):
+    async def __call__(
+        self,
+        token: str,
+        /,
+        *,
+        claims: Mapping[str, str],
+    ) -> JWTSessionClaims: ...

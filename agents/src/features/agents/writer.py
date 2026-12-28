@@ -1,18 +1,19 @@
-import re
 from collections.abc import Sequence
-from xml.sax.saxutils import unescape  # nosec: B406
+from xml.sax.saxutils import quoteattr, unescape  # nosec: B406
 
 from draive import (
     Agent,
-    ModelContext,
     ModelInput,
     MultimodalContent,
+    State,
     Step,
     StepState,
+    ctx,
     execute_concurrently,
+    step,
 )
 
-from features.tools import fetch_web_content
+from features.tools import PageUnavailable, page_text
 
 __all__ = ("writer_agent",)
 
@@ -66,19 +67,12 @@ Do not add anything outside this structure.
 </output>
 """.strip()
 
-# Number of referenced sources fetched up front. Fetching runs concurrently, so the wall-clock cost
-# is a single round-trip regardless of count; the cap bounds load while leaving a cushion above the
-# two-source minimum in case some fetches fail.
-_MAX_PREFETCHED_SOURCES = 5
-_URL_RE = re.compile(r"<url>\s*(https?://\S+?)\s*</url>", re.IGNORECASE)
-# fetch_web_content tags each block with status="success|error"; only successful ones are usable.
-_SUCCESS_RE = re.compile(r'<content\b[^>]*\bstatus="success"', re.IGNORECASE)
-# Marker appended by _prefetch_sources only when at least one source fetched successfully.
-_FETCHED_SOURCES_MARKER = "<fetched_sources>"
+# A cushion above the minimum of two, in case some fail. They are fetched concurrently, so more of
+# them does not take longer.
+_MAX_SOURCES = 5
 
-# Emitted verbatim (no LLM call) when prefetching yields no usable source content. Mirrors the
-# writer's documented "Invalid source" article so downstream selection (chief_editor) and rendering
-# drop it on the same path as an LLM-produced invalid draft.
+# Written without the model when there is no source to ground an article in - it would make one up.
+# The same as what the model is asked for then, so the chief editor and rendering drop both alike.
 _INVALID_SOURCE_ARTICLE = """
 <article>
 <used_sources>
@@ -89,53 +83,59 @@ _INVALID_SOURCE_ARTICLE = """
 """.strip()
 
 
-async def _prefetch_sources(context: ModelContext) -> ModelContext:
-    referenced_text: str = "\n".join(
-        element.content.to_str() for element in context if isinstance(element, ModelInput)
+class FetchedSources(State):
+    """Artifact marking that the context has sources to write from."""
+
+
+@step
+async def _fetch_sources(state: StepState) -> StepState:
+    topic: MultimodalContent = MultimodalContent.of(
+        *(element.content for element in state.context if isinstance(element, ModelInput))
+    )
+    # each once, the first ones are those which the curator preferred
+    urls: Sequence[str] = tuple(
+        dict.fromkeys(unescape(tag.content.to_str().strip()) for tag in topic.tags("url"))
+    )[:_MAX_SOURCES]
+    results: Sequence[str | Exception] = await execute_concurrently(
+        page_text,
+        urls,
+        concurrent_tasks=_MAX_SOURCES,
+        return_exceptions=True,
     )
 
-    # de-duplicate while preserving the curated order
-    urls: list[str] = []
-    for url in map(unescape, _URL_RE.findall(referenced_text)):  # sources are listed as XML
-        if url not in urls:
-            urls.append(url)
+    fetched: dict[str, str] = {}
+    for url, result in zip(urls, results, strict=True):
+        match result:
+            case str():
+                fetched[url] = result
 
-    if not urls:
-        return context
+            case PageUnavailable():
+                ctx.log_warning(f"Skipping source {url}: {result}")
 
-    fetched: Sequence[str] = await execute_concurrently(
-        fetch_web_content,
-        urls[:_MAX_PREFETCHED_SOURCES],
-        concurrent_tasks=_MAX_PREFETCHED_SOURCES,
+            case _:  # a defect, not a missing page
+                raise result
+
+    if not fetched:
+        return state
+
+    contents: str = "\n".join(
+        f"<content url={quoteattr(url)}>{text}</content>" for url, text in fetched.items()
     )
-
-    # Drop sources that failed to fetch so the writer never sees error placeholders.
-    valid: list[str] = [block for block in fetched if _SUCCESS_RE.search(block)]
-
-    if not valid:
-        return context
-
-    return (
-        *context,
+    return state.appending_context(
         ModelInput.of(
-            MultimodalContent.of("<fetched_sources>\n" + "\n".join(valid) + "\n</fetched_sources>")
-        ),
-    )
+            MultimodalContent.of(f"<fetched_sources>\n{contents}\n</fetched_sources>"),
+        )
+    ).updating_artifacts(FetchedSources())
 
 
-async def _has_fetched_sources(state: StepState) -> bool:
-    # _prefetch_sources appends the marker block only when a source fetched successfully; its
-    # absence means there is nothing to ground an article in, so the LLM call must be skipped.
-    last = state.context[-1]
-    return isinstance(last, ModelInput) and _FETCHED_SOURCES_MARKER in last.content.to_str()
+async def _has_sources(state: StepState) -> bool:
+    return state.get(FetchedSources) is not None
 
 
 writer_agent = Agent.steps(
-    Step.mutating_context(_prefetch_sources),
+    _fetch_sources,
     Step.generating_completion(instructions=WRITER_INSTRUCTIONS).with_condition(
-        _has_fetched_sources,
-        # No usable sources: respond deterministically with an invalid-source draft instead of
-        # asking the model to write one (which it cannot ground and might hallucinate).
+        _has_sources,
         alternative=Step.appending_output(_INVALID_SOURCE_ARTICLE, emitting=True),
     ),
     agent="writer",

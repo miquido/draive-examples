@@ -82,6 +82,7 @@ pip-selfcheck.json
 .idea/
 local_cache/
 embedding_models/
+/models/
 
 ## Extra
 .files/

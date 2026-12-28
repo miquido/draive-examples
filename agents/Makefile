@@ -4,6 +4,7 @@ SHELL := sh
 .DELETE_ON_ERROR:
 
 SOURCES_PATH := src
+TESTS_PATH := tests
 
 # load environment config from .env if able
 -include .env
@@ -18,8 +19,7 @@ ifndef UV_VERSION
 	UV_VERSION := 0.14.0
 endif
 
-.PHONY: uv_check venv sync update format lint example
-
+.PHONY: uv_check venv sync update format lint test example
 
 # Check installed UV version and install if needed
 uv_check:
@@ -71,15 +71,21 @@ update:
 	@uv sync --all-groups --all-extras --upgrade
 	@echo '...finished!'
 
+# Run formatter.
 format:
 	@ruff check --quiet --fix $(SOURCES_PATH) $(TESTS_PATH)
 	@ruff format --quiet $(SOURCES_PATH) $(TESTS_PATH)
 
+# Run linters and code checks.
 lint:
 	@bandit -r $(SOURCES_PATH)
 	@ruff check $(SOURCES_PATH) $(TESTS_PATH)
 	@pyright --project ./
 
-# i.e. make example SUBJECT="Your press review subject here"
+# Run tests, none of them reaches a model or any other service.
+test:
+	@python -B -m pytest $(TESTS_PATH)
+
+# Run the example, i.e. make example SUBJECT="Your press review subject here"
 example:
 	@python -B -m example $(if $(SUBJECT),--subject "$(SUBJECT)")

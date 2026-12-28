@@ -1,60 +1,24 @@
 from collections.abc import Mapping
-from typing import Any
 
-from draive import State, ctx
-from starlette.exceptions import HTTPException
-from starlette.requests import Request
-from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
+from draive import State, statemethod
 
-from solutions.jwt.types import JWTForbidden, JWTSessionClaims, JWTUnauthorized, JWTVerifying
+from solutions.jwt.types import JWTSessionClaims, JWTVerifying
 
 __all__ = ("JWTVerification",)
 
-
-async def _undefined(
-    request: Request,
-    claims: Mapping[str, str] | None = None,
-) -> Mapping[str, Any]:
-    raise NotImplementedError("JWTVerification is not defined")
+_NO_CLAIMS: Mapping[str, str] = {}
 
 
 class JWTVerification(State):
-    @classmethod
+    verifying: JWTVerifying
+
+    @statemethod
     async def verify(
-        cls,
-        request: Request,
-        claims: Mapping[str, str] | None = None,
+        self,
+        token: str,
+        /,
+        *,
+        claims: Mapping[str, str] = _NO_CLAIMS,
     ) -> JWTSessionClaims:
-        session_claims: Mapping[str, Any]
-        try:
-            session_claims = await ctx.state(cls).jwt_verifying(
-                request=request,
-                claims=claims,
-            )
-
-        except JWTUnauthorized as exc:
-            ctx.log_warning(
-                "Invalid JWT authorization",
-                exception=exc,
-            )
-            raise HTTPException(
-                status_code=HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token",
-                headers={"WWW-Authenticate": "Bearer"},
-            ) from exc
-
-        except JWTForbidden as exc:
-            ctx.log_warning(
-                "Invalid JWT authorization",
-                exception=exc,
-            )
-            raise HTTPException(
-                status_code=HTTP_403_FORBIDDEN,
-                detail="Invalid authentication token",
-                headers={"WWW-Authenticate": "Bearer"},
-            ) from exc
-
-        else:
-            return JWTSessionClaims(claims=session_claims)
-
-    jwt_verifying: JWTVerifying = _undefined
+        """Claims of the token, which has to be valid and to have the requested ones."""
+        return await self.verifying(token, claims=claims)

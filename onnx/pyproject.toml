@@ -15,6 +15,8 @@ Homepage = "https://miquido.com"
 dev = [
   "bandit~=1.9",
   "pyright~=1.1",
+  "pytest~=9.2",
+  "pytest-asyncio~=1.5",
   "ruff~=0.17",
 ]
 
@@ -25,6 +27,9 @@ default-groups = "all"
 [tool.uv.build-backend]
 namespace = true
 
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
 [tool.ruff]
 target-version = "py314"
 line-length = 100
@@ -34,6 +39,7 @@ lint.ignore = ["A005"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "E402"]
+"./tests/*.py" = ["PLR2004"]
 
 [tool.pyright]
 pythonVersion = "3.14"

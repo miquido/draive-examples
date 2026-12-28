@@ -4,6 +4,7 @@ SHELL := sh
 .DELETE_ON_ERROR:
 
 SOURCES_PATH := src
+TESTS_PATH := tests
 
 # load environment config from .env if able
 -include .env
@@ -18,7 +19,7 @@ ifndef UV_VERSION
 	UV_VERSION := 0.14.0
 endif
 
-.PHONY: uv_check venv sync update format lint api cli migrations docker_run sidekicks
+.PHONY: uv_check venv sync update format lint test api cli migrations docker_run sidekicks
 
 # Check installed UV version and install if needed
 uv_check:
@@ -75,14 +76,18 @@ update:
 
 # Run formatter.
 format:
-	@ruff check --quiet --fix $(SOURCES_PATH)
-	@ruff format --quiet $(SOURCES_PATH)
+	@ruff check --quiet --fix $(SOURCES_PATH) $(TESTS_PATH)
+	@ruff format --quiet $(SOURCES_PATH) $(TESTS_PATH)
 
 # Run linters and code checks.
 lint:
 	@bandit -r $(SOURCES_PATH)
-	@ruff check $(SOURCES_PATH)
+	@ruff check $(SOURCES_PATH) $(TESTS_PATH)
 	@pyright --project ./
+
+# Run tests, none of them reaches a model or any other service.
+test:
+	@python -B -m pytest $(TESTS_PATH)
 
 # Run the api server
 api:

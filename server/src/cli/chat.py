@@ -2,11 +2,12 @@ import argparse
 import asyncio
 import sys
 import traceback
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 from draive import ctx
 
-from cli.client import APIClient
+from cli.client import APIClient, ResponseChunk
 
 __all__ = ("run_cli",)
 
@@ -17,7 +18,7 @@ async def chat_loop(thread_id: UUID) -> None:
 
     while True:
         try:
-            print("-You-")  # New line between messages
+            print("-You-")
 
             user_input: str = input()
 
@@ -28,40 +29,11 @@ async def chat_loop(thread_id: UUID) -> None:
             if not user_input.strip():
                 continue
 
-            print("\n-Assistant-")  # New line between messages
-
-            last_part: str = "assistant"
-            async for chunk in APIClient.send_message(
-                thread_id=thread_id,
-                text=user_input,
-            ):
-                if last_part != chunk.type:
-                    last_part = chunk.type
-                    if chunk.type == "reasoning":
-                        print(
-                            "\n> ",
-                            end="",
-                        )
-
-                    elif chunk.type == "event":
-                        print(
-                            "\n| ",
-                            end="",
-                        )
-
-                    else:
-                        print("\n---\n", end="")
-
-                print(
-                    f"{chunk.content}",
-                    end="",
-                    flush=True,
+            await _print_response(
+                APIClient.send_message(
+                    thread_id=thread_id,
+                    text=user_input,
                 )
-
-            print(
-                "\n\n",  # New lines at the end of stream
-                end="",
-                flush=True,
             )
 
         except KeyboardInterrupt:
@@ -72,6 +44,29 @@ async def chat_loop(thread_id: UUID) -> None:
             print(f"\nError: {exc}")
             traceback.print_exc()
             sys.exit(-1)
+
+
+async def _print_response(chunks: AsyncIterator[ResponseChunk]) -> None:
+    print("\n-Assistant-")
+    previous: str = "assistant"
+    async for chunk in chunks:
+        match chunk.type:
+            case "event":  # each one is complete, others are parts of a longer text
+                print("\n| ", end="")
+
+            case "reasoning" if previous != "reasoning":
+                print("\n> ", end="")
+
+            case "assistant" if previous != "assistant":
+                print("\n---\n", end="")
+
+            case _:
+                pass
+
+        print(chunk.content, end="", flush=True)
+        previous = chunk.type
+
+    print("\n")
 
 
 async def _run_cli(thread_id: UUID | None = None) -> None:

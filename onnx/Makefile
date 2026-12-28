@@ -4,16 +4,22 @@ SHELL := sh
 .DELETE_ON_ERROR:
 
 SOURCES_PATH := src
+TESTS_PATH := tests
 
 # load environment config from .env if able
 -include .env
+
+# a UV_PYTHON set in .env (e.g. UV_PYTHON=3.14.2) selects the interpreter for every uv command -
+# `3.14` alone may resolve to the free-threaded build, which not every dependency ships wheels for
+ifdef UV_PYTHON
+export UV_PYTHON
+endif
 
 ifndef UV_VERSION
 	UV_VERSION := 0.14.0
 endif
 
-.PHONY: uv_check venv sync update format lint example
-
+.PHONY: uv_check venv sync update format lint test example
 
 # Check installed UV version and install if needed
 uv_check:
@@ -65,14 +71,20 @@ update:
 	@uv sync --all-groups --all-extras --upgrade
 	@echo '...finished!'
 
+# Run formatter.
 format:
 	@ruff check --quiet --fix $(SOURCES_PATH) $(TESTS_PATH)
 	@ruff format --quiet $(SOURCES_PATH) $(TESTS_PATH)
 
+# Run linters and code checks.
 lint:
 	@bandit -r $(SOURCES_PATH)
 	@ruff check $(SOURCES_PATH) $(TESTS_PATH)
 	@pyright --project ./
+
+# Run tests, none of them reaches a model or any other service.
+test:
+	@python -B -m pytest $(TESTS_PATH)
 
 example:
 	@python -B -m example

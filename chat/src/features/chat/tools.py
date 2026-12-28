@@ -1,8 +1,7 @@
 import ast
 import re
-from asyncio import get_running_loop, timeout, to_thread
+from asyncio import get_running_loop, timeout
 from collections.abc import Callable
-from contextlib import aclosing
 from datetime import datetime
 from html.parser import HTMLParser
 from ipaddress import IPv4Address, IPv6Network, ip_address
@@ -10,7 +9,7 @@ from socket import SOCK_STREAM
 from typing import Annotated
 from urllib.parse import SplitResult, urljoin, urlsplit
 
-from draive import HTTPClient, HTTPResponse, ToolError, tool
+from draive import HTTPClient, HTTPResponse, ToolError, asynchronous, ctx, tool
 
 __all__ = ("TOOLS",)
 
@@ -163,7 +162,7 @@ async def _page(url: str) -> bytes:
             raise ValueError("only public http(s) urls can be fetched")
 
         response: HTTPResponse = await HTTPClient.get(url=url, follow_redirects=False, stream=True)
-        async with aclosing(response.stream_body()) as body:
+        async with ctx.closing(response.stream_body()) as body:
             location: str | None = response.headers.get("location")
             if response.status_code in HTTP_REDIRECTS and location:
                 url = urljoin(url, location)
@@ -183,6 +182,7 @@ async def _page(url: str) -> bytes:
     raise ValueError("too many redirects")
 
 
+@asynchronous  # reading a large page takes long enough to hold everyone else served
 def _page_text(page: bytes) -> str:
     if b"\0" in page:  # an image, an archive - the database would not store it as a text either
         raise ValueError("not a text page")
@@ -198,8 +198,7 @@ async def fetch_page(
 ) -> str:
     try:
         async with timeout(PAGE_TIMEOUT):
-            # reading a large page takes long enough to hold everyone else served
-            text: str = await to_thread(_page_text, await _page(url))
+            text: str = await _page_text(await _page(url))
 
         return text or "The page has no readable text"
 
