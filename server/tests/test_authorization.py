@@ -23,9 +23,15 @@ def _token(key: RSAKey = KEY, **claims: Any) -> str:
     )
 
 
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+@pytest.fixture(autouse=True)
+def environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUTH_TOKEN_SETS", json.dumps(KeySet([KEY]).as_dict(private=False)))
+    monkeypatch.setenv("AUTH_TOKEN_ISSUER", "issuer")
+    monkeypatch.setenv("AUTH_TOKEN_AUDIENCE", "audience")
+
+
+@pytest.fixture
+def client() -> TestClient:
     return TestClient(
         application(
             ServerContext(local_jwt_verification(), disposables=(mcp_server,)),
@@ -46,14 +52,28 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     ("authorization", "refused"),
     (
         (f"Bearer {_token()}", None),
+        (f"Bearer {_token(aud=['other', 'audience'])}", None),
         (None, 401),
         (_token(), 401),
         ("Bearer invalid", 401),
         (f"Bearer {_token(FOREIGN_KEY)}", 401),
         (f"Bearer {_token(exp=1)}", 403),
         (f"Bearer {_token(aud='')}", 403),
+        (f"Bearer {_token(aud='other')}", 403),
+        (f"Bearer {_token(iss='other')}", 403),
     ),
-    ids=("valid", "missing", "not bearer", "malformed", "foreign key", "expired", "no audience"),
+    ids=(
+        "valid",
+        "many audiences",
+        "missing",
+        "not bearer",
+        "malformed",
+        "foreign key",
+        "expired",
+        "no audience",
+        "other audience",
+        "other issuer",
+    ),
 )
 def test_route_requires_a_valid_token(
     client: TestClient,
@@ -77,12 +97,11 @@ def test_health_is_public(client: TestClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_requested_claims_are_verified(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AUTH_TOKEN_SETS", json.dumps(KeySet([KEY]).as_dict(private=False)))
+async def test_requested_claims_are_verified() -> None:
     verification = local_jwt_verification()
 
-    session = await verification.verify(_token(), claims={"aud": "audience", "iss": "issuer"})
-    assert session.claims["aud"] == "audience"
+    session = await verification.verify(_token(role="admin"), claims={"role": "admin"})
+    assert session.claims["role"] == "admin"
 
     with pytest.raises(JWTForbidden):
-        await verification.verify(_token(), claims={"aud": "other"})
+        await verification.verify(_token(role="guest"), claims={"role": "admin"})

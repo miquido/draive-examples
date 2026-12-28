@@ -13,7 +13,15 @@ __all__ = ("local_jwt_verification",)
 
 
 def local_jwt_verification() -> JWTVerification:
-    """Verification with the public keys from `AUTH_TOKEN_SETS`, without asking any service."""
+    """Verification with the public keys from `AUTH_TOKEN_SETS`, without asking any service.
+
+    Accepts only tokens issued by `AUTH_TOKEN_ISSUER` for `AUTH_TOKEN_AUDIENCE` - others may be
+    signed with the same keys, but were given to access something else.
+    """
+    expected: Mapping[str, str] = {
+        "iss": getenv_str("AUTH_TOKEN_ISSUER", required=True),
+        "aud": getenv_str("AUTH_TOKEN_AUDIENCE", required=True),
+    }
     try:
         keys: KeySet = KeySet.import_key_set(
             json.loads(getenv_str("AUTH_TOKEN_SETS", required=True)),
@@ -43,14 +51,10 @@ def local_jwt_verification() -> JWTVerification:
                 now=None,
                 leeway=0,
                 **{
-                    # these have to be there, their values are checked only when requested
-                    **dict.fromkeys(
-                        ("exp", "iss", "aud"),
-                        ClaimsOption(essential=True, allow_blank=False),
-                    ),
+                    "exp": ClaimsOption(essential=True, allow_blank=False),
                     **{
                         claim: ClaimsOption(essential=True, allow_blank=False, value=value)
-                        for claim, value in claims.items()
+                        for claim, value in {**expected, **claims}.items()
                     },
                 },
             ).validate(decoded.claims)

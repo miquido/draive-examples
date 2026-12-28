@@ -74,7 +74,8 @@ request with an `Origin` gets 403.
 ## Authorization
 
 - The conversation routes are wrapped with `JWTAuthorizedAPIRoute` and the MCP endpoint with `JWTAuthorizedEndpoint`, so requests must send `Authorization: Bearer <token>` headers containing RS256 or ES256 JWTs with `iss`, `aud`, and `exp` claims. `/health` is public.
-- Only the presence of `iss` and `aud` is checked, not their values. To accept tokens of a single issuer or audience pass the expected ones as `claims` of `JWTVerification.verify` in `src/api/authorization.py`.
+- Tokens have to be issued by `AUTH_TOKEN_ISSUER` for `AUTH_TOKEN_AUDIENCE`, others get 403 even when signed with a known key. The server does not start without both. To demand more, like a role, pass the expected values as `claims` of `JWTVerification.verify` in `src/api/authorization.py`.
+- Web pages of any origin may call the API with a token of their own, but not with credentials kept by the browser, like cookies. List your origins in `src/api/application.py` to narrow it.
 - Point the server at your signing keys by setting `AUTH_TOKEN_SETS` to a JSON Web Key Set (see `config/.env.example` for the format). Rotating keys is just a matter of updating that env var and restarting.
 - For the bundled CLI you can either paste a ready-made token into `CLI_API_TOKEN` or let it mint one on the fly by providing `AUTH_TOKEN_PRIVATE_KEY` (PEM string), `AUTH_TOKEN_ISSUER`, and `AUTH_TOKEN_AUDIENCE`.
 - Custom clients only need to generate a compatible JWT with all of these claims and include it in the `Authorization` header, making it easy to hook the template into your own IAM or identity provider.
