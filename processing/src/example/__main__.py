@@ -1,7 +1,7 @@
 import argparse
 from asyncio import run
 
-from draive import MultimodalContent, Step, ctx, setup_logging
+from draive import MultimodalContent, Step, ctx, getenv_bool, setup_logging
 from draive.gemini import Gemini, GeminiConfig
 
 from features.analysis import analysis
@@ -43,7 +43,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    setup_logging("processing")
+    # given explicitly, the default is read before `.env` is loaded
+    setup_logging("processing", debug=getenv_bool("DEBUG_LOGGING", default=__debug__))
     run(process(args.subject, pdf_path=args.pdf_path))
 
 

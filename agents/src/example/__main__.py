@@ -9,6 +9,7 @@ from draive import (
     ProcessingEvent,
     State,
     ctx,
+    getenv_bool,
     getenv_str,
     setup_logging,
 )
@@ -107,7 +108,8 @@ def main() -> None:
         case _:
             parser.error("--provider must be 'openai' or 'gemini'")
 
-    setup_logging("agents")
+    # given explicitly, the default is read before `.env` is loaded
+    setup_logging("agents", debug=getenv_bool("DEBUG_LOGGING", default=__debug__))
     run(
         prepare(
             f"""\

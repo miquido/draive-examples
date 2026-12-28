@@ -87,5 +87,6 @@ test:
 	@python -B -m pytest $(TESTS_PATH)
 
 # Run the example, i.e. make example SUBJECT="Your analysis subject here" PDF_PATH="./example.pdf"
+# (quoted for the shell, so any characters may be used)
 example:
-	@python -B -m example $(if $(SUBJECT),--subject "$(SUBJECT)") $(if $(PDF_PATH),--pdf-path "$(PDF_PATH)")
+	@python -B -m example $(if $(value SUBJECT),--subject '$(subst ','\'',$(value SUBJECT))') $(if $(value PDF_PATH),--pdf-path '$(subst ','\'',$(value PDF_PATH))')

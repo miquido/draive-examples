@@ -1,0 +1,53 @@
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[project]
+name = "triage-example"
+version = "0.1.0"
+requires-python = ">=3.15"
+dependencies = ["draive[openai]~=0.128.0"]
+
+[project.urls]
+Homepage = "https://miquido.com"
+
+[dependency-groups]
+dev = [
+  "bandit~=1.9",
+  "pyright~=1.1",
+  "pytest~=9.2",
+  "pytest-asyncio~=1.5",
+  "ruff~=0.17",
+]
+
+[tool.uv]
+required-version = ">=0.14.0,<0.15"
+default-groups = "all"
+
+[tool.uv.build-backend]
+namespace = true
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py315"
+line-length = 100
+extend-exclude = [".venv", ".git", ".cache"]
+lint.select = ["E", "F", "A", "I", "B", "PL", "W", "C", "RUF", "UP"]
+lint.ignore = ["A005"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401", "E402"]
+"./tests/*.py" = ["PLR2004"]
+
+[tool.pyright]
+pythonVersion = "3.15"
+venvPath = "./.venv"
+include = ["./src"]
+exclude = ["**/node_modules", "**/__pycache__"]
+ignore = []
+reportMissingImports = true
+reportMissingTypeStubs = false
+useLibraryCodeForTypes = true
+typeCheckingMode = "strict"

@@ -87,5 +87,6 @@ test:
 	@python -B -m pytest $(TESTS_PATH)
 
 # Run the example, i.e. make example SUBJECT="Your press review subject here"
+# (quoted for the shell, so any characters may be used)
 example:
-	@python -B -m example $(if $(SUBJECT),--subject "$(SUBJECT)")
+	@python -B -m example $(if $(value SUBJECT),--subject '$(subst ','\'',$(value SUBJECT))')

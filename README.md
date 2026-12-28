@@ -8,6 +8,8 @@ its own, made to be read and copied from.
 | [agents](agents) | press review written by a team of agents | `agents/src/features/agents/manager.py` |
 | [chat](chat) | web chat with tools and attachments, rendered with [paive](https://github.com/miquido/paive) | `chat/src/features/chat/conversation.py` |
 | [processing](processing) | analysis of a PDF document in steps | `processing/src/example/__main__.py` |
+| [triage](triage) | support tickets turned into typed outcomes | `triage/src/features/triage.py` |
+| [memory](memory) | agent which remembers and resumes interrupted work | `memory/src/example/__main__.py` |
 | [server](server) | template of a chat API with a CLI client | `server/src/api/application.py` |
 | [onnx](onnx) | text embedding with a local model | `onnx/src/integrations/onnx.py` |
 
@@ -18,6 +20,9 @@ its own, made to be read and copied from.
 | Agents calling agents, handing over the output | [agents](agents) - `features/agents` |
 | Tools, telling the model about errors | [chat](chat) - `features/chat/tools.py`, [processing](processing) - `features/analysis.py` |
 | Steps - sequences, loops, conditions, artifacts | [processing](processing) - `features`, [agents](agents) - `features/agents/writer.py` |
+| Typed output - descriptions, constraints, invalid answers | [triage](triage) - `features/ticket.py`, `features/triage.py` |
+| Decisions, routing to a step | [triage](triage) - `features/triage.py` |
+| Agent with memory in Postgres, resuming interrupted work | [memory](memory) - `example/__main__.py`, `features/stocktaking.py` |
 | Conversation with memory in Postgres | [chat](chat), [server](server) - `features` |
 | Choosing a model at runtime with context presets | [chat](chat) - `chat/providers.py` |
 | Images, documents and other media in messages | [chat](chat) - `chat/routes/conversation.py`, [processing](processing) - `features/transcription.py` |

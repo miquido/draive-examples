@@ -1,6 +1,6 @@
 from asyncio import run
 
-from draive import TextEmbedding, ctx, setup_logging
+from draive import TextEmbedding, ctx, getenv_bool, setup_logging
 
 from integrations.onnx import onnx_embedding
 
@@ -22,5 +22,6 @@ async def embed() -> None:
         print(embedded)
 
 
-setup_logging("embedding")
+# given explicitly, the default is read before `.env` is loaded
+setup_logging("embedding", debug=getenv_bool("DEBUG_LOGGING", default=__debug__))
 run(embed())
