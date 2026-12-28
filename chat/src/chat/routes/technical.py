@@ -1,21 +1,8 @@
-from fastapi import APIRouter
+from starlette.requests import Request
 from starlette.responses import Response
 
-__all__ = [
-    "router",
-]
-
-router = APIRouter()
+__all__ = ("health",)
 
 
-@router.get(
-    path="/health",
-    description="Server health check with optional status and diagnostics.",
-    status_code=204,
-    responses={
-        204: {"description": "Server up and running!"},
-        500: {"description": "Internal server error"},
-    },
-)
-async def health() -> Response:
+async def health(request: Request) -> Response:
     return Response(status_code=204)

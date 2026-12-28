@@ -9,7 +9,7 @@ COPY ./src/integrations ./src/integrations
 COPY ./src/features ./src/features
 COPY ./src/chat ./src/chat
 # install dependencies and packages
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
 
 ENV UV_PROJECT_ENVIRONMENT="/usr/local/"
 ENV PYTHONPATH="/src"
@@ -48,7 +48,7 @@ COPY ./src/integrations ./src/integrations
 COPY ./src/features ./src/features
 COPY ./src/migrations ./src/migrations
 # install dependencies and packages
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
 
 ENV UV_PROJECT_ENVIRONMENT="/usr/local/"
 

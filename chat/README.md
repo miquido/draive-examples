@@ -1,17 +1,27 @@
 # Chat
 
-A chat example built on draive with a lightweight frontend served directly by FastAPI - a single
-static page without any build step.
+A chat example built on [draive](https://github.com/miquido/draive) with a frontend rendered by the
+server with [paive](https://github.com/miquido/paive) - typed Python views, without any build step.
 
-- streamed responses with reasoning, rendered as markdown (tables, code with copy, lists)
+- streamed responses with reasoning, rendered as markdown
 - tool calls shown live - the assistant can read the time, calculate and read web pages
 - model picker across OpenAI and Gemini, switchable within a conversation
-- image, audio, video, PDF and text attachments, sent as base64 and displayed in the conversation
+- image, audio, video, PDF and text attachments, limited to what the chosen model accepts
 - conversation threads kept in Postgres with history, reopening and deleting
 - stop button, password sign in, light and dark theme
 
-The api lives under `/api/chat` (`models`, `threads`, `prepare`, `{thread_id}`) and is documented at
-`/swagger` when running in debug mode.
+## How it works
+
+- `src/features/chat` - the conversation, its tools and threads, without anything of the web
+- `src/chat/views.py` - what the pages are made of
+- `src/chat/routes` - requests answered with the pages, their fragments and streams
+- `src/chat/providers.py` - the available models, each selected by a context preset
+- `src/chat/access.py` - the password and signed sessions
+- `src/chat/application.py` - puts it all together
+
+The answer is streamed within the response to the message, so stopping it or leaving the page
+cancels the model and its tools as well. A message and its answer are stored together once the answer
+is complete - after a stopped or failed one the conversation continues as if it was never sent.
 
 ## Setup
 
@@ -39,7 +49,9 @@ make chat        # runs the chat at http://localhost:8888 (CHAT_PORT)
 
 `CHAT_PORT=8888` - port used to run chat server.
 
-`CHAT_PASSWORD=password` - optional password protecting the chat api (the page asks for it when set).
+`CHAT_PASSWORD=password` - optional password protecting the chat, leave it empty to open the chat to anyone. Changing it signs everyone out. The session cookie is marked as secure when the server is reached over https - behind a proxy terminating TLS wrap the application with `granian.utils.proxies.wrap_asgi_with_proxy_headers`, trusting only that proxy.
+
+The assistant reads only web pages with public addresses. An address may still change between the check and the connection (DNS rebinding) - limit the outgoing traffic of the server where its private network matters.
 
 ### Model providers
 

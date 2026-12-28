@@ -4,7 +4,7 @@ Examples of [draive](https://github.com/miquido/draive) library usage.
 
 Each example is a standalone project with its own `Makefile`, `pyproject.toml` and `uv.lock`.
 Run `make venv` inside an example directory to install the pinned `uv`, copy `config/.env.example`
-to `.env` and prepare a virtual environment. Examples use draive 0.120 on Python 3.15, except ONNX
+to `.env` and prepare a virtual environment. Examples use draive 0.128 on Python 3.15, except ONNX
 which stays on draive 0.118 / Python 3.14 until onnxruntime ships Python 3.15 wheels.
 
 ## Agents
@@ -14,9 +14,9 @@ a given subject. Includes an evaluation suite scoring the reviews with LLM judge
 
 ## Chat
 
-Locally running chat with a lightweight frontend served by FastAPI. Allows selecting from OpenAI and
-Gemini models, streams responses with tool calls and accepts image, audio, video, PDF and text
-attachments. Conversations are kept in Postgres.
+Locally running chat with a frontend rendered by the server with paive on Starlette. Allows selecting
+from OpenAI and Gemini models, streams responses with tool calls and accepts image, audio, video, PDF
+and text attachments. Conversations are kept in Postgres.
 
 ## ONNX
 

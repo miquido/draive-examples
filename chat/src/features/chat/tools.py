@@ -1,19 +1,28 @@
 import ast
-import ipaddress
 import re
+from asyncio import get_running_loop, timeout, to_thread
 from collections.abc import Callable
+from contextlib import aclosing
 from datetime import datetime
 from html.parser import HTMLParser
+from ipaddress import IPv4Address, IPv6Network, ip_address
+from socket import SOCK_STREAM
 from typing import Annotated
-from urllib.parse import urlparse
+from urllib.parse import SplitResult, urljoin, urlsplit
 
-from draive import HTTPClient, HTTPResponse, tool
+from draive import HTTPClient, HTTPResponse, ToolError, tool
 
 __all__ = ("TOOLS",)
 
 HTTP_ERROR_STATUS: int = 400
+HTTP_REDIRECTS: frozenset[int] = frozenset((301, 302, 303, 307, 308))
+MAX_REDIRECTS: int = 5
+MAX_PAGE_SIZE: int = 2 * 1024 * 1024
 MAX_PAGE_TEXT: int = 6000
-MAX_EXPONENT: int = 1000
+PAGE_TIMEOUT: float = 20
+_PLAIN_HOST: re.Pattern[str] = re.compile(r"[A-Za-z0-9._:-]+")
+_IPV6_UNICAST: IPv6Network = IPv6Network("2000::/3")
+MAX_POWER_BITS: int = 10_000  # larger powers would hold the server while they are calculated
 
 
 @tool(description="Get the current date and time")
@@ -46,6 +55,10 @@ def _mod(a: float, b: float) -> float:
 
 
 def _pow(a: float, b: float) -> float:
+    # only integers grow without a limit, floats overflow
+    if isinstance(a, int) and isinstance(b, int) and a.bit_length() * b > MAX_POWER_BITS:
+        raise ValueError("Power is too large")
+
     return a**b
 
 
@@ -76,11 +89,7 @@ def _evaluate(node: ast.expr) -> float:
             return value
 
         case ast.BinOp(left=left, op=op, right=right) if type(op) in _OPERATORS:
-            operand: float = _evaluate(right)
-            if isinstance(op, ast.Pow) and abs(operand) > MAX_EXPONENT:
-                raise ValueError("Exponent is too large")
-
-            return _OPERATORS[type(op)](_evaluate(left), operand)
+            return _OPERATORS[type(op)](_evaluate(left), _evaluate(right))
 
         case ast.UnaryOp(op=op, operand=operand_node) if type(op) in _OPERATORS:
             return _OPERATORS[type(op)](_evaluate(operand_node))
@@ -97,7 +106,7 @@ async def calculate(
         return str(_evaluate(ast.parse(expression.strip(), mode="eval").body))
 
     except (ValueError, SyntaxError, ZeroDivisionError, OverflowError) as exc:
-        return f"Calculation failed: {exc}"
+        raise ToolError(f"Calculation failed: {exc}") from exc
 
 
 class _TextExtractor(HTMLParser):
@@ -119,42 +128,83 @@ class _TextExtractor(HTMLParser):
             self.parts.append(text)
 
 
-def _is_public(url: str) -> bool:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+async def _is_public(url: str) -> bool:
+    parts: SplitResult = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
         return False
 
-    if parsed.hostname == "localhost" or parsed.hostname.endswith(".local"):
+    # any other character is encoded by the client in its own way - it could connect to another
+    # host than the one checked here, so international names have to be encoded already (xn--)
+    if _PLAIN_HOST.fullmatch(parts.hostname) is None:
         return False
 
-    try:
-        address = ipaddress.ip_address(parsed.hostname)
+    # each address of the name has to be public, whichever of them the client connects to. It
+    # resolves the name again when connecting, so a server changing its records in between (DNS
+    # rebinding) is not stopped here - deploy with an egress filter where that matters
+    resolved = await get_running_loop().getaddrinfo(
+        parts.hostname,
+        parts.port,
+        type=SOCK_STREAM,
+    )
+    addresses = tuple(ip_address(address[0]) for *_, address in resolved)
+    return all(
+        address.is_global
+        and not address.is_multicast
+        # the rest of IPv6 is not assigned or holds IPv4 addresses, private ones included
+        and (isinstance(address, IPv4Address) or address in _IPV6_UNICAST)
+        for address in addresses
+    )
 
-    except ValueError:
-        return True  # a domain name
 
-    return address.is_global
+async def _page(url: str) -> bytes:
+    # redirects are followed here, not by the client, to check where each of them leads
+    for _ in range(MAX_REDIRECTS + 1):
+        if not await _is_public(url):
+            raise ValueError("only public http(s) urls can be fetched")
+
+        response: HTTPResponse = await HTTPClient.get(url=url, follow_redirects=False, stream=True)
+        async with aclosing(response.stream_body()) as body:
+            location: str | None = response.headers.get("location")
+            if response.status_code in HTTP_REDIRECTS and location:
+                url = urljoin(url, location)
+                continue
+
+            if response.status_code >= HTTP_ERROR_STATUS:
+                raise ValueError(f"status code {response.status_code}")
+
+            content = bytearray()
+            async for chunk in body:
+                content += chunk
+                if len(content) >= MAX_PAGE_SIZE:
+                    break  # the beginning of a large page is enough
+
+            return bytes(content[:MAX_PAGE_SIZE])
+
+    raise ValueError("too many redirects")
+
+
+def _page_text(page: bytes) -> str:
+    if b"\0" in page:  # an image, an archive - the database would not store it as a text either
+        raise ValueError("not a text page")
+
+    extractor = _TextExtractor()
+    extractor.feed(page.decode(errors="replace"))
+    return re.sub(r"\s+", " ", " ".join(extractor.parts))[:MAX_PAGE_TEXT]
 
 
 @tool(description="Fetch a web page and return its readable text")
 async def fetch_page(
     url: Annotated[str, "Full http(s) url of the web page"],
 ) -> str:
-    if not _is_public(url):
-        return "Only public http(s) urls can be fetched"
-
     try:
-        response: HTTPResponse = await HTTPClient.get(url=url, follow_redirects=True, timeout=10)
-        if response.status_code >= HTTP_ERROR_STATUS:
-            return f"Fetching failed with status code {response.status_code}"
+        async with timeout(PAGE_TIMEOUT):
+            # reading a large page takes long enough to hold everyone else served
+            text: str = await to_thread(_page_text, await _page(url))
 
-        extractor = _TextExtractor()
-        extractor.feed((await response.body()).decode(errors="replace"))
-        text: str = re.sub(r"\s+", " ", " ".join(extractor.parts))
-        return text[:MAX_PAGE_TEXT] or "The page has no readable text"
+        return text or "The page has no readable text"
 
     except Exception as exc:
-        return f"Fetching failed: {exc}"
+        raise ToolError(f"Fetching failed: {str(exc) or type(exc).__name__}") from exc
 
 
 TOOLS = (current_time, calculate, fetch_page)

@@ -1,30 +1,29 @@
-from collections.abc import Iterable
+from collections.abc import Sequence
+from contextlib import aclosing
 from datetime import datetime
-from typing import Any
+from typing import cast
 from uuid import UUID
 
 from draive import (
     Conversation,
     ConversationAssistantTurn,
-    ConversationEvent,
     ConversationOutputStream,
     ConversationTurn,
     ConversationUserTurn,
-    ModelToolRequest,
-    ModelToolResponse,
     MultimodalContent,
+    Paginated,
     Pagination,
-    ResourceContent,
-    TextContent,
     ctx,
 )
-from draive.postgres import PostgresConversationMemory
+from draive.postgres import Postgres, PostgresConversationMemory, PostgresRow
 
 from features.chat.tools import TOOLS
 
 __all__ = (
     "chat_history",
+    "chat_media_types",
     "chat_stream",
+    "chat_turn",
 )
 
 INSTRUCTION: str = """\
@@ -41,83 +40,74 @@ async def chat_stream(
 ) -> ConversationOutputStream:
     # the scope named after a model enters the context preset selecting it
     async with ctx.scope(model):
-        # the memory recalls the previous turns of the thread and remembers the new ones
-        async for chunk in Conversation.completion(
-            instructions=INSTRUCTION.format(time=datetime.now().isoformat()),
-            message=message,
-            tools=TOOLS,
-            memory=PostgresConversationMemory.prepare(thread=thread),
-        ):
-            yield chunk
+        # the memory recalls the previous turns of the thread and remembers the new ones - only
+        # once the answer is complete, a stopped or failed one leaves the thread as it was
+        async with aclosing(
+            Conversation.completion(
+                instructions=INSTRUCTION.format(time=datetime.now().isoformat()),
+                message=message,
+                tools=TOOLS,
+                memory=PostgresConversationMemory.prepare(thread=thread),
+            )
+        ) as stream:
+            async for chunk in stream:
+                yield chunk
 
 
-async def chat_history(thread: UUID) -> Iterable[dict[str, Any]]:
-    page = await PostgresConversationMemory.prepare(thread=thread).fetch(
-        pagination=Pagination.of(limit=200),
+async def chat_history(
+    thread: UUID,
+    *,
+    limit: int,
+    before: str | None = None,
+) -> Paginated[ConversationTurn]:
+    """The latest turns of the thread, or those preceding the page which gave the token."""
+    return await PostgresConversationMemory.prepare(thread=thread).fetch(
+        pagination=Pagination.of(limit=limit, token=before),
     )
-    return tuple(_turn_view(turn) for turn in page.items)
 
 
-def _turn_view(turn: ConversationTurn) -> dict[str, Any]:
-    parts: list[dict[str, str]] = []
-    match turn:
-        case ConversationUserTurn() as user:
-            contents: Iterable[Any] = user.content
+async def chat_media_types(thread: UUID) -> Sequence[str]:
+    """Types of the files stored in the thread - a model gets all of them with each message."""
+    rows: Sequence[PostgresRow] = await Postgres.fetch(
+        """
+        SELECT DISTINCT
+            jsonb_path_query(payload, 'strict $.content.**.mime_type') #>> '{}' AS mime_type
 
-        case ConversationAssistantTurn() as assistant:
-            contents = (
-                item
-                for item in assistant.content
-                if isinstance(item, MultimodalContent | ConversationEvent)
-            )
+        FROM
+            conversation_memory
 
-    for content in contents:
-        if isinstance(content, ConversationEvent):
-            _tool_view(content, parts)
-            continue
-
-        for part in content.parts:
-            match part:
-                case TextContent() as text:
-                    parts.append({"type": "text", "text": text.text})
-
-                case ResourceContent() as resource:
-                    parts.append(
-                        {
-                            "type": "media",
-                            "mime": resource.mime_type,
-                            "uri": resource.to_data_uri(),
-                        }
-                    )
-
-                case _:
-                    pass  # other parts are not displayed
-
-    return {"role": turn.turn, "parts": parts}
+        WHERE
+            thread_id = $1::TEXT;
+        """,
+        str(thread),
+    )
+    return tuple(cast(str, row["mime_type"]) for row in rows if row["mime_type"] is not None)
 
 
-def _tool_view(event: ConversationEvent, parts: list[dict[str, Any]]) -> None:
-    if event.content is None:
-        return
+async def chat_turn(thread: UUID, identifier: UUID) -> ConversationTurn | None:
+    # the memory gives turns by pages only - a single one is read from its table
+    row: PostgresRow | None = await Postgres.fetch_one(
+        """
+        SELECT
+            turn,
+            payload::TEXT
 
-    match event.event:
-        case "tool_request":
-            request = event.content.to_state(ModelToolRequest)
-            parts.append(
-                {
-                    "type": "tool",
-                    "id": request.identifier,
-                    "tool": request.tool,
-                    "arguments": dict(request.arguments),
-                }
-            )
+        FROM
+            conversation_memory
 
-        case "tool_response":
-            response = event.content.to_state(ModelToolResponse)
-            for part in parts:
-                if part["type"] == "tool" and part["id"] == response.identifier:
-                    part["status"] = response.status
-                    part["result"] = response.content.to_str()
+        WHERE
+            thread_id = $1::TEXT
+        AND
+            identifier = $2::UUID;
+        """,
+        str(thread),
+        identifier,
+    )
+    if row is None:
+        return None
 
-        case _:
-            pass
+    payload: str = cast(str, row["payload"])
+    if row["turn"] == "user":
+        return ConversationUserTurn.from_json(payload)
+
+    return ConversationAssistantTurn.from_json(payload)

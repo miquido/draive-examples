@@ -1,12 +1,15 @@
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, cast
+from typing import cast
 from uuid import UUID
 
-from draive import ConversationUserTurn, TextContent
+from draive import ConversationUserTurn, State, TextContent
 from draive.postgres import Postgres, PostgresRow
 
+from features.chat.content import file_name
+
 __all__ = (
+    "ChatThread",
     "delete_thread",
     "list_threads",
 )
@@ -15,7 +18,13 @@ __all__ = (
 TITLE_LENGTH: int = 60
 
 
-async def list_threads(limit: int = 50) -> Sequence[dict[str, Any]]:
+class ChatThread(State):
+    identifier: UUID
+    title: str
+    updated: datetime
+
+
+async def list_threads(limit: int = 50) -> Sequence[ChatThread]:
     # the memory stores the turns of all threads within a single table - the threads are
     # listed from it by the latest activity, each titled with the beginning of its first message
     rows: Sequence[PostgresRow] = await Postgres.fetch(
@@ -65,11 +74,11 @@ async def list_threads(limit: int = 50) -> Sequence[dict[str, Any]]:
     )
 
     return tuple(
-        {
-            "id": cast(str, row["thread_id"]),
-            "title": _title(cast(str | None, row["first_message"])),
-            "updated": cast(datetime, row["updated"]).isoformat(),
-        }
+        ChatThread(
+            identifier=UUID(cast(str, row["thread_id"])),
+            title=_title(cast(str | None, row["first_message"])),
+            updated=cast(datetime, row["updated"]),
+        )
         for row in rows
     )
 
@@ -94,7 +103,10 @@ def _title(payload: str | None) -> str:
     turn: ConversationUserTurn = ConversationUserTurn.from_json(payload)
     for content in turn.content:
         for part in content.parts:
-            if isinstance(part, TextContent) and (text := part.text.strip()):
+            if not isinstance(part, TextContent) or file_name(part) is not None:
+                continue  # the title is what was typed
+
+            if text := part.text.strip():
                 return text[:TITLE_LENGTH] + ("…" if len(text) > TITLE_LENGTH else "")
 
     return "Attachment"  # a message without any text

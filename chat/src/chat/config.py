@@ -4,7 +4,9 @@ from typing import Final, Literal
 from draive import State, getenv_str
 
 __all__ = (
-    "DEFAULT_MODEL",
+    "MAX_FILE_SIZE",
+    "MAX_MESSAGE_LENGTH",
+    "MAX_REQUEST_SIZE",
     "MODELS",
     "ChatModel",
     "available_models",
@@ -20,6 +22,9 @@ class ChatModel(State):
     provider: Provider
     # attachments the model is able to process - anything else is rejected upfront
     accepts: Sequence[str]
+
+    def supports(self, mime_type: str, /) -> bool:
+        return mime_type.startswith(tuple(self.accepts))
 
 
 _OPENAI_MEDIA: Final[Sequence[str]] = ("image/", "application/pdf", "text/")
@@ -64,4 +69,7 @@ def model_for(identifier: str | None) -> ChatModel:
     raise ValueError(f"Unknown or unavailable model: {identifier}")
 
 
-DEFAULT_MODEL: Final[str] = "gpt-5-mini"
+# limits of a message - all of its request is held in memory while it is read
+MAX_MESSAGE_LENGTH: Final[int] = 100_000
+MAX_FILE_SIZE: Final[int] = 20 * 1024 * 1024
+MAX_REQUEST_SIZE: Final[int] = 50 * 1024 * 1024
