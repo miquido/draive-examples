@@ -85,9 +85,9 @@ manager_agent = observed(
         description="Prepare press review on a given topic",
         instructions=MANAGER_INSTRUCTIONS,
         tools=Toolbox.of(
-            observed(curator_agent).as_tool(),
+            curator_agent.as_tool(),
             write_article,
-            observed(chief_editor_agent).as_tool(handling="output"),
+            chief_editor_agent.as_tool(handling="output"),
             suggesting=32,
         ),
     )

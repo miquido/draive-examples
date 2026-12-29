@@ -8,7 +8,7 @@ version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
     "beautifulsoup4~=4.15",
-    "draive[gemini, openai, httpx, opentelemetry, starlette]~=0.128.0",
+    "draive[gemini, openai, httpx, starlette]~=0.128.0",
     "paive~=0.8.0",
 ]
 
@@ -55,7 +55,6 @@ venvPath = "./.venv"
 include = ["./src"]
 exclude = ["**/node_modules", "**/__pycache__"]
 ignore = []
-stubPath = "./stubs"
 reportMissingImports = true
 reportMissingTypeStubs = false
 useLibraryCodeForTypes = true

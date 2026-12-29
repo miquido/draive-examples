@@ -1,8 +1,14 @@
-from draive import getenv_str
+from collections.abc import Sequence
+
+from draive import Disposable, State, getenv_str
 from draive.gemini import Gemini, GeminiConfig
+from draive.httpx import HTTPXClient
 from draive.openai import OpenAI, OpenAIResponsesConfig
 
+from integrations.tavily import TavilyConfig, tavily
+
 __all__ = (
+    "agents_scope",
     "default_model",
     "default_provider",
     "model_provider",
@@ -34,3 +40,11 @@ def model_provider(
 
         case _:
             raise ValueError("The provider must be 'openai' or 'gemini'")
+
+
+def agents_scope(
+    provider: Disposable,
+    model: State,
+) -> tuple[Sequence[State], Sequence[Disposable]]:
+    """What the agents find in the scope they work in - its state and disposables."""
+    return (model, tavily(), TavilyConfig()), (provider, HTTPXClient())

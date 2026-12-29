@@ -1,5 +1,6 @@
 from draive import Agent, Toolbox
 
+from features.agents.activity import observed
 from features.tools import search_news
 
 __all__ = ("searcher_agent",)
@@ -20,12 +21,14 @@ Search for recent news sources for the assigned task.
 </rules>
 """.strip()  # noqa: E501
 
-searcher_agent = Agent.generative(
-    "searcher",
-    description="Finds relevant leads and sources given the topic, locale and time period.",
-    instructions=SEARCHER_INSTRUCTIONS,
-    tools=Toolbox.of(
-        search_news,
-        suggesting=True,
-    ),
+searcher_agent = observed(
+    Agent.generative(
+        "searcher",
+        description="Finds relevant leads and sources given the topic, locale and time period.",
+        instructions=SEARCHER_INSTRUCTIONS,
+        tools=Toolbox.of(
+            search_news,
+            suggesting=True,
+        ),
+    )
 )

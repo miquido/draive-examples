@@ -105,12 +105,14 @@ Prepare your findings using the following format:
 </output>
 """.strip()  # noqa: E501
 
-curator_agent = Agent.generative(
-    "curator",
-    description="Curates and clusters news sources",
-    instructions=CURATOR_INSTRUCTIONS,
-    tools=Toolbox.of(
-        observed(searcher_agent).as_tool(),
-        suggesting=True,
-    ),
+curator_agent = observed(
+    Agent.generative(
+        "curator",
+        description="Curates and clusters news sources",
+        instructions=CURATOR_INSTRUCTIONS,
+        tools=Toolbox.of(
+            searcher_agent.as_tool(),
+            suggesting=True,
+        ),
+    )
 )

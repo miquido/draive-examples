@@ -146,14 +146,16 @@ async def _has_sources(state: StepState) -> bool:
     return state.get(FetchedSources) is not None
 
 
-writer_agent = Agent.steps(
-    _fetch_sources,
-    Step.generating_completion(instructions=WRITER_INSTRUCTIONS).with_condition(
-        _has_sources,
-        alternative=Step.appending_output(_INVALID_SOURCE_ARTICLE, emitting=True),
-    ),
-    agent="writer",
-    description="Fetches sources and prepares a structured article draft",
+writer_agent = observed(
+    Agent.steps(
+        _fetch_sources,
+        Step.generating_completion(instructions=WRITER_INSTRUCTIONS).with_condition(
+            _has_sources,
+            alternative=Step.appending_output(_INVALID_SOURCE_ARTICLE, emitting=True),
+        ),
+        agent="writer",
+        description="Fetches sources and prepares a structured article draft",
+    )
 )
 
 
@@ -188,7 +190,7 @@ async def write_article(
     )
     parts: list[MultimodalContentPart] = []
     async with aclosing(
-        observed(writer_agent).call(
+        writer_agent.call(
             input=(
                 f"{escape(topic)}\n<word_budget>{words}</word_budget>\n"
                 f"<sources>\n{listed}\n</sources>"

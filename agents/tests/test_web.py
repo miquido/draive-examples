@@ -1,7 +1,9 @@
 """The web application with the whole team at work, only the model and the web are replaced."""
 
+import asyncio
 import json
 import re
+import time
 from asyncio import Barrier, CancelledError, Event, Semaphore, Task, create_task
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -15,40 +17,51 @@ from draive import (
     HTTPClient,
     HTTPResponse,
     ModelInput,
+    ModelOutput,
     ModelToolRequest,
+    MultimodalContent,
     TextContent,
     ctx,
 )
 from draive.starlette import ServerContext
+from paive.markup import render
 from paive.pages import changed
 from starlette.testclient import TestClient
 
 from features.agents import (
     AgentAnswered,
     AgentCall,
+    AgentExchange,
     AgentWorking,
     PressReviewRequest,
     manager_agent,
+    press_review_articles,
 )
 from features.agents.reading import Block, Draft, Plain, Source, Sources, Topic, read
 from features.agents.writer import WRITER_INSTRUCTIONS
 from integrations.tavily import TavilyConfig, tavily
 from web.application import web_application
-from web.runs import MAX_KEPT, Run, Runs, RunsMemory
-from web.team import passed
+from web.exchange import exchange_log
+from web.runs import MAX_KEPT, Preparation, Run, Runs, RunsMemory
+from web.shown import ShownChat
+from web.team import passed, without_lead
 from web.views import RUN_CHANGES, RUN_ENDED, STYLES
 
 BASE_URL = "http://127.0.0.1"
 HOSTILE = "<script>alert('moon')</script> & more"
 SECRET = "sk-secret"
 SEARCH = "Search the news of the last 30 days."
+ADDRESS = "https://news.example/moon_(probe)?id=1&copy=2"
 PAGE = "The probe has landed on the far side of the moon. " * 500 + "This is where the page ends."
 DRAFT = (
     "<article><used_sources><source><url>https://news.example/1</url>"
-    "<published_at>2026-06-23</published_at></source></used_sources>"
+    "<published_at>2026-06-23</published_at></source>"
+    f"<source><url>{escape(ADDRESS)}</url></source></used_sources>"
     "<source><url>javascript:alert(1)</url></source>"
     f"<title>{escape(HOSTILE)}</title><body>It has landed.</body></article>"
 )
+ENDLESS = "It has not landed yet. " * 10_000
+INVALID = "<article><title>Invalid source</title><body></body></article>"
 
 
 def _call(tool: str, **arguments: Any) -> ModelToolRequest:
@@ -68,7 +81,9 @@ class Team:
     """Answers in place of the model for all of the agents, recognized by their instructions.
 
     The curator asks two searchers at once, the manager two writers, one of which fails. A subject
-    of "waiting" keeps the searchers waiting, "empty" leaves no article and "broken" fails it all.
+    of "waiting" keeps the searchers waiting, "empty" leaves no article and "broken" fails it all,
+    "odd" calls a tool without a name, "sourceless" has nothing to write from and "endless" gives
+    a very long article.
     """
 
     def __init__(self) -> None:
@@ -116,12 +131,18 @@ class Team:
         if "empty" in asked:
             return (TextContent.of("<selected_articles></selected_articles>"),)
 
+        if "endless" in asked:
+            return (TextContent.of(DRAFT.replace("It has landed.", ENDLESS)),)
+
         match turn:
             case 1:
-                subject: str = "waiting" if "waiting" in asked else "moon"
+                subject: str = next((kind for kind in ("waiting", "odd") if kind in asked), "moon")
                 return (_call("agent_curator_send", message=subject),)
 
             case 2:
+                if "sourceless" in asked:
+                    return (_writing("Sourceless"),)
+
                 return (_writing(HOSTILE), _writing("Failing topic"))
 
             case _:
@@ -131,7 +152,7 @@ class Team:
         if turn > 1:
             return (TextContent.of("<topics></topics>"),)
 
-        subject: str = "waiting" if "waiting" in asked else "moon"
+        subject: str = next((kind for kind in ("waiting", "odd") if kind in asked), "moon")
         return (
             _call("agent_searcher_send", message=f"{SEARCH} {HOSTILE}\n{subject}"),
             _call("agent_searcher_send", message=f"{SEARCH} Moon water\n{subject}"),
@@ -147,15 +168,24 @@ class Team:
             finally:
                 self.cancelled += 1
 
+        if "odd" in asked:
+            return (
+                ModelToolRequest.of("odd-1", tool=" ", arguments={"_": " "}),
+                _call("search_news", topic=" ", published=None),
+            )
+
         if "Moon water" in asked:
             return (
                 _call("search_news", topic="Moon: eVTOL"),
-                _call("search_news", topic="Moon ice"),
+                _call("search_news", topic="Moon: ice"),
             )
 
-        return (_call("search_news", topic=f"Moon {HOSTILE}"),)
+        return (_call("search_news", topic=f"Moon: {HOSTILE}"),)
 
     async def _writer(self, asked: str) -> Sequence[Any]:
+        if "Sourceless" in asked:
+            return (TextContent.of(INVALID),)
+
         await self.writing.wait()
         if "Failing topic" in asked:
             raise RuntimeError(SECRET)
@@ -311,6 +341,45 @@ def test_run_is_followed_from_the_form_to_the_press_review() -> None:
         assert "It has landed." in review
         assert "<script>alert" not in review
         assert "7 agents" in review
+        assert _links(review) == ("https://news.example/1", ADDRESS)
+        assert "javascript:alert(1)" in review  # only as a text
+        assert f">{escape(HOSTILE)}</h2>" in review
+
+
+def test_press_review_is_shown_whatever_its_length() -> None:
+    with _client(Team()) as client:
+        run: str = _start(client, "endless")
+        _ended(client, run)
+        assert ENDLESS.strip() in client.get(f"{run}?review=1").text
+
+
+def _links(page: str) -> Sequence[str]:
+    """Addresses of the links leading out of the page."""
+    return tuple(unescape(href) for href in re.findall(r"<a\b[^>]*?href=\"?(http[^\"\s>]+)", page))
+
+
+def test_what_changes_is_put_in_the_place_which_shows_it() -> None:
+    with _client(Team()) as client:
+        run: str = _start(client, "moon")
+        page: str = _ended(client, run)
+        call: str = re.findall(r"[?]call=([0-9a-f]{32})", page)[0]
+        for query, parts, content in (
+            ("", ("overview", "team"), "Curator"),
+            (f"?call={call}", ("overview", "team", f"head-{call}", f"log-{call}"), ">You<"),
+            ("?review=1", ("overview", "review"), "It has landed."),
+        ):
+            assert f"{run}/updates{query}" in unescape(client.get(f"{run}{query}").text)
+            updates: str = client.get(f"{run}/updates{query}").text
+            assert tuple(re.findall(r'<hx-partial hx-target="#([\w-]+)"', updates)) == parts
+            assert all(re.search(rf"\bid=\"?{part}\b", updates) for part in parts)
+            assert content in updates
+
+        # what is picked on the page takes only its content
+        part: str = client.get(
+            f"{run}?call={call}", headers={"HX-Request": "true", "HX-Request-Type": "partial"}
+        ).text
+        assert part.startswith("<div")
+        assert f"log-{call}" in part
 
 
 def test_searchers_are_told_apart_by_what_they_search_for() -> None:
@@ -323,8 +392,44 @@ def test_searchers_are_told_apart_by_what_they_search_for() -> None:
 
     with _client(Team()) as client:
         page: str = _ended(client, _start(client, "moon"))
-        assert ">eVTOL · Ice</div>" in page  # without the words which the topics share
+        assert ">eVTOL · ice</div>" in page  # without the words which the topics share
         assert SEARCH not in page
+
+
+@pytest.mark.parametrize(
+    ("topics", "told"),
+    (
+        (("Electric aviation: new jets", "Electric aviation: rules"), ("new jets", "rules")),
+        (("Moon — cleanup", "Moon — a probe - the rover"), ("cleanup", "a probe - the rover")),
+        (("Search angle 1: jets", "Search angle 2: rules"), ("jets", "rules")),
+        (("moon water", "Moon probes"), ("water", "probes")),
+        (("Moon angle: water", "Moon angle: ice"), ("water", "ice")),
+        *(
+            (topics, topics)
+            for topics in (
+                ("GPT-5 pricing", "GPT-6 pricing"),
+                ("GPT-5: pricing", "GPT-6: pricing"),
+                ("Windows 10: support", "Windows 11: support"),
+                ("$5 billion fund", "$6 billion fund"),
+                (".NET 11", ".NET 12"),
+                ("Moon Treaty", "Moon Rover"),
+                ("Moon: water",),
+                ("Moon: water", "Ice"),
+            )
+        ),
+    ),
+)
+def test_topics_lose_only_what_all_of_them_start_with(
+    topics: Sequence[str], told: Sequence[str]
+) -> None:
+    assert tuple(without_lead(dict(enumerate(topics)), subject="moon").values()) == tuple(told)
+
+
+def test_draft_without_sources_is_not_counted() -> None:
+    with _client(Team()) as client:
+        page: str = _ended(client, _start(client, "sourceless"))
+        assert "Writer" in page
+        assert "draft" not in page.partition('id="team"')[0]
 
 
 @pytest.mark.parametrize(
@@ -420,6 +525,78 @@ def test_chat_goes_on_while_the_agent_works() -> None:
         assert "It was stopped before it answered." in log
 
 
+def test_chat_follows_only_an_agent_which_works() -> None:
+    team = Team()
+    with _client(team) as client:
+        run: str = _start(client, "waiting")
+        assert client.portal is not None
+        client.portal.call(team.searchers_waiting)
+        assert all("data-chat-log" in chat for chat in _chats(client, run, "Curator"))
+
+        client.post(f"{run}/stop")
+        _ended(client, run)
+        assert not any("data-chat-log" in chat for chat in _chats(client, run, "Curator"))
+
+
+def test_chat_shows_calls_of_tools_which_do_not_exist() -> None:
+    with _client(Team()) as client:
+        run: str = _start(client, "odd")
+        _ended(client, run)
+        for raw in (False, True):
+            chats: Sequence[str] = _chats(client, run, "Searcher", raw=raw)
+            assert len(chats) == 2
+            assert all("Unnamed tool" in chat for chat in chats)
+
+
+def test_chat_shows_what_is_missing_as_nothing() -> None:
+    request = ModelToolRequest.of(
+        "write",
+        tool="write_article",
+        arguments={
+            "topic": "Use <b>bold</b> words",
+            "sources": [{"url": "https://news.example/1", "published_at": None}],
+        },
+    )
+    asked = MultimodalContent.of(
+        "<source><title>The &lt;u&gt;Moon&lt;/u&gt; &lt;live&gt;</title>"
+        "<url>https://news.example/2</url></source>"
+    )
+    call = AgentCall(
+        identifier=uuid4(),
+        callers=(),
+        requested=None,
+        agent="manager",
+        request=asked,
+        started=datetime.now(UTC),
+        status=AgentAnswered(ended=datetime.now(UTC), answer=MultimodalContent.empty),
+    )
+    run = Run(
+        identifier=uuid4(),
+        request=PressReviewRequest(subject="moon"),
+        started=call.started,
+        calls=(call,),
+    ).with_exchange(
+        AgentExchange(
+            callers=(call.identifier,),
+            instructions="",
+            context=(ModelInput.of(asked), ModelOutput.of(request)),
+        )
+    )
+    readable: str = _log(run, ShownChat(call=call))
+    assert "None" not in readable
+    assert "The Moon &lt;live&gt;" in readable
+    assert "Use &lt;b&gt;bold&lt;/b&gt; words" in readable
+    assert "&lt;u&gt;" in unescape(_log(run, ShownChat(call=call, raw=True)))
+
+
+def _log(run: Run, shown: ShownChat) -> str:
+    async def rendered() -> str:
+        async with ctx.scope("test"):
+            return render(exchange_log(run, shown))
+
+    return asyncio.run(rendered())
+
+
 def test_chat_leaves_nothing_out() -> None:
     with _client(Team()) as client:
         run: str = _start(client, "moon")
@@ -478,6 +655,36 @@ def test_reading_keeps_tags_told_in_a_sentence() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "repeated",
+    (
+        "<source>",
+        "<topic><source><article>",
+        "<sources>",
+        "<source ",
+        "</source>",
+        "<source><url>",
+        "<topic></topic>",
+        "<a>x",
+        "\n ",
+        " ",
+        "<",
+        "&",
+        "a",
+    ),
+)
+def test_reading_takes_time_linear_to_the_length(repeated: str) -> None:
+    text: str = repeated * (100_000 // len(repeated))
+    started: float = time.perf_counter()
+    read(text)
+    read(f"<{text}")
+    press_review_articles(
+        MultimodalContent.of(f"<article><title>Moon</title><body>{text}.</body></article>")
+    )
+    # a fraction of it, while many seconds when each tag is looked for over and over
+    assert time.perf_counter() - started < 3
+
+
 def _all_text(blocks: Sequence[Block]) -> str:
     return " ".join(
         " ".join(
@@ -517,10 +724,8 @@ async def test_following_a_run_ends_when_the_time_is_over() -> None:
     # the server waits for open streams before it stops the runs
     async with ctx.scope("test", *_state(Team()), disposables=(RunsMemory(),)):
         memory: RunsMemory = ctx.state(Runs).memory
-        run: Run = memory.start(PressReviewRequest(subject="waiting"))
-        followed: Sequence[Run] = [
-            state async for state in memory.follow(run.identifier, seconds=0)
-        ]
+        preparation: Preparation = memory.start(PressReviewRequest(subject="waiting"))
+        followed: Sequence[Run] = [state async for state in preparation.follow(seconds=0)]
 
     assert followed
     assert all(state.working for state in followed)
@@ -557,7 +762,7 @@ def test_only_two_runs_work_at_once() -> None:
         _start(client, "waiting")
         refused = client.post("/runs", data={"subject": "third"})
         assert refused.status_code == 409
-        assert "Two press reviews are being prepared already" in refused.text
+        assert "At most 2 press reviews are prepared at once" in refused.text
         assert "third" in refused.text  # what was written stays in the form
 
         client.post(f"{run}/stop")

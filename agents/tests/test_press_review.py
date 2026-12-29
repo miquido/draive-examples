@@ -1,8 +1,10 @@
 """The whole team runs here - only the model, the web and Tavily are replaced in the scope."""
 
 import json
+import sys
 from collections.abc import AsyncGenerator, Callable, Mapping
 from functools import partial
+from runpy import run_module
 from typing import Any
 
 import pytest
@@ -14,11 +16,17 @@ from draive import (
     ModelToolRequest,
     MultimodalContent,
     TextContent,
+    ValidationError,
     ctx,
 )
 
-from features.agents import manager_agent, render_press_review
-from features.agents.writer import writer_agent
+from features.agents import (
+    PressReviewRequest,
+    manager_agent,
+    press_review_articles,
+    render_press_review,
+    writer_agent,
+)
 from features.tools import PageUnavailable, page_text, search_news
 from integrations.tavily import TavilyConfig, tavily
 
@@ -228,7 +236,7 @@ async def test_writer_does_not_ask_the_model_without_sources() -> None:
 
     draft: MultimodalContent = MultimodalContent.of(*parts)
     assert "<title>Invalid source</title>" in draft.to_str()
-    assert render_press_review(draft) == ""
+    assert not press_review_articles(draft)
 
 
 @pytest.mark.asyncio
@@ -283,7 +291,7 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     async with _scope(GenerativeModel(generating=generating)):
         parts = [part async for part in manager_agent.call(input="Review news about the moon")]
 
-    assert render_press_review(MultimodalContent.of(*parts)) == (
+    assert render_press_review(press_review_articles(MultimodalContent.of(*parts))) == (
         f"## Moon landing\n- 2026-06-23 | {ARTICLE_URL}\n\nIt has landed."
     )
     assert not any(script.values())
@@ -295,7 +303,74 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     assert "At least one source is required" in contexts["Manage press review"]
 
 
-def test_sources_repeated_within_the_text_are_left_out() -> None:
-    draft = DRAFT.replace("It has landed.", f"It has landed. <source>{ARTICLE_URL}</source>")
+@pytest.mark.parametrize(
+    "repeated",
+    (
+        ARTICLE_URL,
+        ARTICLE_URL.replace("&", "&amp;"),
+        f"<url>{ARTICLE_URL}</url><published_at>2026-06-23</published_at>",
+    ),
+)
+def test_sources_repeated_within_the_text_are_left_out(repeated: str) -> None:
+    draft = DRAFT.replace("It has landed.", f"It has landed. <source>{repeated}</source>")
 
-    assert render_press_review(MultimodalContent.of(draft)).endswith("\n\nIt has landed.")
+    assert _rendered(draft).endswith("\n\nIt has landed.")
+
+
+def test_sources_which_are_not_listed_stay_in_the_text() -> None:
+    body: str = "It has landed. <source>https://news.example/other</source>, <source>NASA</source>"
+
+    assert _rendered(DRAFT.replace("It has landed.", body)).endswith(f"\n\n{body}")
+
+
+def test_press_review_is_the_last_selection_as_it_was_written() -> None:
+    draft = DRAFT.replace("Moon landing", "## Moon &amp;\n landing").replace("2026-06-23", "")
+    selected = f"<selected_articles>{DRAFT}</selected_articles> or <selected_articles>{draft}"
+    invalid = "<article><title>Invalid source</title><body>None</body></article>"
+
+    assert _rendered(f"{selected}{invalid}{DRAFT}</selected_articles> done") == (
+        f"## Moon &amp; landing\n- unknown | {ARTICLE_URL}\n\nIt has landed.\n\n---\n\n"
+        f"## Moon landing\n- 2026-06-23 | {ARTICLE_URL}\n\nIt has landed."
+    )
+
+
+def _rendered(text: str) -> str:
+    return render_press_review(press_review_articles(MultimodalContent.of(text)))
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    (
+        {"subject": " "},
+        {"subject": "m" * 501},
+        {"days_back": 0},
+        {"days_back": 366},
+        {"articles_target": -1},
+        {"articles_target": 21},
+    ),
+)
+def test_press_review_can_not_be_requested_without_sense(wrong: Mapping[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        PressReviewRequest(**{"subject": "moon", **wrong})
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    (
+        (("--subject", " "), "Subject must have from 1 to 500 characters"),
+        (("--subject", "moon", "--days-back", "0"), "Days back must be from 1 to 365"),
+        (("--subject", "moon", "--articles-target", "-1"), "Articles target must be from 1 to 20"),
+    ),
+)
+def test_command_line_tells_what_is_wrong(
+    arguments: tuple[str, ...],
+    message: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["example", *arguments])
+    with pytest.raises(SystemExit) as exited:
+        run_module("example")
+
+    assert exited.value.code == 2
+    assert capsys.readouterr().err.endswith(f"error: {message}\n")

@@ -1,10 +1,7 @@
 import argparse
 from asyncio import run
 
-from draive import State, ctx, getenv_bool, setup_logging
-from draive.gemini import Gemini
-from draive.httpx import HTTPXClient
-from draive.openai import OpenAI
+from draive import Disposable, State, ValidationError, ctx, getenv_bool, setup_logging
 
 from features.agents import (
     ARTICLES_TARGET,
@@ -13,29 +10,20 @@ from features.agents import (
     LANGUAGE,
     PressReviewRequest,
     prepare_press_review,
+    render_press_review,
 )
-from integrations.providers import default_model, default_provider, model_provider
-from integrations.tavily import TavilyConfig, tavily
+from integrations.providers import agents_scope, default_model, default_provider, model_provider
 
 
 async def prepare(
     request: PressReviewRequest,
     *,
-    provider: OpenAI | Gemini,
+    provider: Disposable,
     model: State,
 ) -> None:
-    # everything the agents use is put together here - they find it in the scope
-    async with ctx.scope(
-        "preparation",
-        model,
-        tavily(),
-        TavilyConfig(),
-        disposables=(
-            provider,
-            HTTPXClient(),
-        ),
-    ):
-        print(await prepare_press_review(request))
+    state, disposables = agents_scope(provider, model)
+    async with ctx.scope("preparation", *state, disposables=disposables):
+        print(render_press_review(await prepare_press_review(request)))
 
 
 def main() -> None:
@@ -79,11 +67,17 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.days_back < 1:
-        parser.error("--days-back must be at least 1")
+    try:
+        request = PressReviewRequest(
+            subject=args.subject,
+            days_back=args.days_back,
+            articles_target=args.articles_target,
+            language=args.language,
+            country=args.country,
+        )
 
-    if args.articles_target < 1:
-        parser.error("--articles-target must be at least 1")
+    except ValidationError as exc:
+        parser.error(str(exc.cause))
 
     try:
         provider, model = model_provider(args.provider, model=args.model)
@@ -93,19 +87,7 @@ def main() -> None:
 
     # given explicitly, the default is read before `.env` is loaded
     setup_logging("agents", debug=getenv_bool("DEBUG_LOGGING", default=__debug__))
-    run(
-        prepare(
-            PressReviewRequest(
-                subject=args.subject,
-                days_back=args.days_back,
-                articles_target=args.articles_target,
-                language=args.language,
-                country=args.country,
-            ),
-            provider=provider,
-            model=model,
-        )
-    )
+    run(prepare(request, provider=provider, model=model))
 
 
 main()

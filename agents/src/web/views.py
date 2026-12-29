@@ -1,4 +1,3 @@
-import re
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Final
 
@@ -10,17 +9,28 @@ from paive.formatting import moment
 from paive.markup import Style, Styles, htmx
 from paive.pages import ON_READY, on_changed
 
-from features.agents import ARTICLES_TARGET, DAYS_BACK
+from features.agents import (
+    ARTICLES_TARGET,
+    DAYS_BACK,
+    MAX_ARTICLES_TARGET,
+    MAX_DAYS_BACK,
+    MAX_SUBJECT_LENGTH,
+    PressReviewArticle,
+)
+from features.agents.reading import decoded
 from web import routes
 from web.exchange import (
     EXCHANGE_STYLES,
+    TEXT,
     exchange,
     exchange_head,
     exchange_log,
     head_target,
     log_target,
+    sources_list,
 )
 from web.runs import (
+    MAX_WORKING,
     Run,
     RunFailed,
     RunFinished,
@@ -47,11 +57,6 @@ __all__ = (
 RUN_CHANGES: Final[str] = "run"  # what is announced when the run changes
 RUN_ENDED: Final[str] = "run-ended"  # after which there is nothing more to listen to
 
-# a source listed above an article, its address is not a link in markdown on its own
-_SOURCE: Final[re.Pattern[str]] = re.compile(
-    r"^(- [^|\n]+ \| )(https?://[^\s()<>\[\]]+)$", re.MULTILINE
-)
-
 _OVERVIEW: Final[Target] = Target(id="overview")
 _REVIEW: Final[Target] = Target(id="review")
 
@@ -63,22 +68,23 @@ _BESIDE: Final[Style] = htmx.style(
     media={"(max-width: 899.98px)": {"grid-template-columns": "minmax(0, 1fr)"}},
 )
 _READING: Final[Style] = htmx.style(max_width="48rem", overflow_wrap="anywhere")
+_ARTICLE: Final[Style] = htmx.style(display="grid", gap="0.75rem")
 
-STYLES: Final[Styles] = Styles.of(_BESIDE, _READING, TEAM_STYLES, EXCHANGE_STYLES)
+STYLES: Final[Styles] = Styles.of(_BESIDE, _READING, _ARTICLE, TEAM_STYLES, EXCHANGE_STYLES)
 
 
 # --- starting ---
 
 
 class RunForm(State):
-    subject: Annotated[str, Length(max=500)]
-    days_back: Annotated[int, Bounds(min=1)] = DAYS_BACK
-    articles_target: Annotated[int, Bounds(min=1)] = ARTICLES_TARGET
+    subject: Annotated[str, Length(max=MAX_SUBJECT_LENGTH)]
+    days_back: Annotated[int, Bounds(min=1, max=MAX_DAYS_BACK)] = DAYS_BACK
+    articles_target: Annotated[int, Bounds(min=1, max=MAX_ARTICLES_TARGET)] = ARTICLES_TARGET
 
 
 TOO_MANY_RUNS: Final[FormErrors] = FormErrors(
     fields={},
-    form="Two press reviews are being prepared already - wait for one of them or stop it.",
+    form=f"At most {MAX_WORKING} press reviews are prepared at once - wait for one or stop it.",
 )
 
 
@@ -160,11 +166,11 @@ def _parts(run: Run, shown: Shown, /) -> Node:
         case ShownReview():
             return _review(run)
 
-        case ShownChat():
-            return htmx.div(team(run, shown), exchange(run, shown), css=_BESIDE)
+        case ShownChat(call=call):
+            return htmx.div(team(run, call), exchange(run, shown), css=_BESIDE)
 
         case ShownTeam():
-            return team(run, shown)
+            return team(run)
 
 
 def run_updates(run: Run, shown: Shown, /) -> Node:
@@ -173,18 +179,22 @@ def run_updates(run: Run, shown: Shown, /) -> Node:
     One by one, as a log follows its end only when it is the one which changes - and a part of
     another agent, picked meanwhile, is left as it is.
     """
-    return htmx.fragment(
-        _updated(_OVERVIEW, _overview(run, shown)),
-        _updated(_REVIEW, _review(run))
-        if isinstance(shown, ShownReview)
-        else _updated(TEAM, team(run, shown)),
-        htmx.fragment(
-            _updated(head_target(shown.call), exchange_head(run, shown)),
-            _updated(log_target(shown.call), exchange_log(run, shown)),
-        )
-        if isinstance(shown, ShownChat)
-        else None,
-    )
+    parts: Sequence[Node]
+    match shown:
+        case ShownReview():
+            parts = (_updated(_REVIEW, _review(run)),)
+
+        case ShownTeam():
+            parts = (_updated(TEAM, team(run)),)
+
+        case ShownChat(call=call):
+            parts = (
+                _updated(TEAM, team(run, call)),
+                _updated(head_target(call), exchange_head(run, shown)),
+                _updated(log_target(call), exchange_log(run, shown)),
+            )
+
+    return htmx.fragment(_updated(_OVERVIEW, _overview(run, shown)), *parts)
 
 
 def _updated(target: Target, content: Node, /) -> Node:
@@ -210,33 +220,46 @@ def _overview(run: Run, shown: Shown, /) -> Node:
 
 def _run_action(run: Run, shown: Shown, /) -> Node:
     """What to do next stands always at the same place."""
-    if run.working:
-        return ui.button(
-            "Stop",
-            Action(endpoint=Endpoint(routes.stop_run, run=str(run.identifier))),
-            variant="danger",
-        )
+    match run.status, shown:
+        case RunWorking(), _:
+            return ui.button(
+                "Stop",
+                Action(endpoint=Endpoint(routes.stop_run, run=str(run.identifier))),
+                variant="danger",
+            )
 
-    if isinstance(shown, ShownReview):
-        return ui.link_button("Show the agents", href=address_of(run, ShownTeam()))
+        case _, ShownReview():
+            return ui.link_button("Show the agents", href=address_of(run, ShownTeam()))
 
-    if isinstance(run.status, RunFinished):
-        return ui.link_button(
-            "Read the press review",
-            href=address_of(run, ShownReview()),
-            variant="primary",
-        )
+        case RunFinished(), _:
+            return ui.link_button(
+                "Read the press review",
+                href=address_of(run, ShownReview()),
+                variant="primary",
+            )
 
-    return None
+        case RunWithoutArticles() | RunFailed() | RunStopped(), _:
+            return None
 
 
 def _review(run: Run, /) -> Node:
     return htmx.div(
-        ui.card(ui.markdown(_SOURCE.sub(r"\1[\2](\2)", run.status.review)))
+        ui.card(
+            ui.vstack(*(_article(article) for article in run.status.articles), gap="large"),
+        )
         if isinstance(run.status, RunFinished)
         else ui.text("There is no press review yet.", tone="muted"),
         id=_REVIEW.id,
         css=_READING,
+    )
+
+
+def _article(article: PressReviewArticle, /) -> Node:
+    return htmx.article(
+        ui.heading(decoded(article.title)),
+        sources_list(article.sources),
+        htmx.p(decoded(article.body), css=TEXT),
+        css=_ARTICLE,
     )
 
 

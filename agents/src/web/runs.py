@@ -10,12 +10,15 @@ from draive import GenerativeModel, Map, State, ctx
 from features.agents import (
     AgentCall,
     AgentExchange,
+    PressReviewArticle,
     PressReviewRequest,
     observed_model,
     prepare_press_review,
 )
 
 __all__ = (
+    "MAX_WORKING",
+    "Preparation",
     "Run",
     "RunFailed",
     "RunFinished",
@@ -36,7 +39,7 @@ class RunWorking(State):
 
 
 class RunFinished(State):
-    review: str  # markdown
+    articles: Sequence[PressReviewArticle]
 
 
 class RunWithoutArticles(State):
@@ -99,14 +102,36 @@ class TooManyRuns(Exception):
 
 
 @final
-class _Preparation:
+class Preparation:
     """A run with the task working on it, the only one changing it."""
 
     def __init__(self, request: PressReviewRequest) -> None:
         self.run: Run = Run(identifier=uuid4(), request=request, started=datetime.now(UTC))
-        self.changed: Event = Event()  # each change sets it and puts a new one in its place
+        self._changed: Event = Event()  # each change sets it and puts a new one in its place
         # not `ctx.spawn`, the scope of the request which starts the run would wait for its end
         self.task: Task[None] = create_task(self._prepare())
+
+    def stop(self) -> None:
+        """Cancel the run with all of its agents, nothing happens to one which has ended."""
+        if not self.task.cancelling():
+            self.task.cancel()
+
+    async def follow(self, *, seconds: float) -> AsyncGenerator[Run]:
+        """The run as it is and again after it changes, until it ends or the time is over."""
+        deadline: float = get_running_loop().time() + seconds
+        while True:
+            changed: Event = self._changed
+            run: Run = self.run
+            yield run
+            if not run.working:
+                break
+
+            try:
+                async with timeout_at(deadline):
+                    await changed.wait()
+
+            except TimeoutError:
+                break
 
     async def _prepare(self) -> None:
         status: RunFinished | RunWithoutArticles | RunFailed | RunStopped = RunStopped()
@@ -121,8 +146,8 @@ class _Preparation:
                 ctx.spawn(self._record_calls, ctx.subscribe(AgentCall))
                 ctx.spawn(self._record_exchanges, ctx.subscribe(AgentExchange))
                 try:
-                    review: str = await prepare_press_review(self.run.request)
-                    status = RunFinished(review=review) if review else RunWithoutArticles()
+                    articles = await prepare_press_review(self.run.request)
+                    status = RunFinished(articles=articles) if articles else RunWithoutArticles()
 
                 except Exception as exc:
                     ctx.log_error("Preparing press review failed", exception=exc)
@@ -141,8 +166,8 @@ class _Preparation:
 
     def _change(self, run: Run) -> None:
         self.run = run
-        self.changed.set()
-        self.changed = Event()
+        self._changed.set()
+        self._changed = Event()
 
 
 @final
@@ -150,16 +175,15 @@ class RunsMemory:
     """Runs of the application, stopped together with it. Only the latest ones are kept."""
 
     def __init__(self) -> None:
-        self._preparations: dict[UUID, _Preparation] = {}
+        self._preparations: dict[UUID, Preparation] = {}
 
     def latest(self) -> Sequence[Run]:
         return tuple(preparation.run for preparation in reversed(self._preparations.values()))
 
-    def run(self, identifier: UUID, /) -> Run | None:
-        preparation: _Preparation | None = self._preparations.get(identifier)
-        return preparation.run if preparation is not None else None
+    def preparation(self, identifier: UUID, /) -> Preparation | None:
+        return self._preparations.get(identifier)
 
-    def start(self, request: PressReviewRequest, /) -> Run:
+    def start(self, request: PressReviewRequest, /) -> Preparation:
         ended: Sequence[UUID] = tuple(
             identifier
             for identifier, preparation in self._preparations.items()
@@ -171,33 +195,9 @@ class RunsMemory:
         if len(self._preparations) >= MAX_KEPT:
             del self._preparations[ended[0]]
 
-        preparation = _Preparation(request)
+        preparation = Preparation(request)
         self._preparations[preparation.run.identifier] = preparation
-        return preparation.run
-
-    def stop(self, identifier: UUID, /) -> None:
-        """Cancel the run with all of its agents, nothing happens to one which has ended."""
-        preparation: _Preparation | None = self._preparations.get(identifier)
-        if preparation is not None and not preparation.task.cancelling():
-            preparation.task.cancel()
-
-    async def follow(self, identifier: UUID, /, *, seconds: float) -> AsyncGenerator[Run]:
-        """The run as it is and again after it changes, until it ends or the time is over."""
-        deadline: float = get_running_loop().time() + seconds
-        preparation: _Preparation | None = self._preparations.get(identifier)
-        while preparation is not None:
-            changed: Event = preparation.changed
-            run: Run = preparation.run
-            yield run
-            if not run.working:
-                break
-
-            try:
-                async with timeout_at(deadline):
-                    await changed.wait()
-
-            except TimeoutError:
-                break
+        return preparation
 
     async def __aenter__(self) -> Runs:
         return Runs(memory=self)
@@ -208,8 +208,8 @@ class RunsMemory:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        for identifier in self._preparations:
-            self.stop(identifier)
+        for preparation in self._preparations.values():
+            preparation.stop()
 
         await gather(
             *(preparation.task for preparation in self._preparations.values()),

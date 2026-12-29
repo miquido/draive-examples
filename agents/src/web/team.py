@@ -1,7 +1,7 @@
 import re
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
-from html import unescape
 from typing import Final, Literal
 from uuid import UUID
 
@@ -17,21 +17,30 @@ from features.agents import (
     AgentFailed,
     AgentStopped,
     AgentWorking,
+    chief_editor_agent,
+    curator_agent,
+    manager_agent,
     press_review_articles,
+    searcher_agent,
+    writer_agent,
 )
-from features.agents.reading import Topic, read
+from features.agents.reading import Topic, decoded, read
+from features.tools import search_news
 from web.runs import Run
-from web.shown import Shown, ShownChat, showing
+from web.shown import ShownChat, showing
 
 __all__ = (
     "TEAM",
     "TEAM_STYLES",
     "agent_name",
-    "call_line",
+    "call_status",
+    "call_time",
     "call_topic",
     "passed",
     "run_summary",
+    "shortened",
     "team",
+    "without_lead",
 )
 
 TEAM: Final[Target] = Target(id="team")
@@ -80,16 +89,15 @@ _TONES: Final[Mapping[_Tone, Style]] = {
 
 # told until there is something more to tell
 _DOING: Final[Mapping[str, str]] = {
-    "searcher": "Choosing what to search for",
-    "curator": "Looking for topics and their sources",
-    "chief_editor": "Selecting from the drafts",
+    searcher_agent.identity.name: "Choosing what to search for",
+    curator_agent.identity.name: "Looking for topics and their sources",
+    chief_editor_agent.identity.name: "Selecting from the drafts",
 }
 
 TEAM_STYLES: Final[Sequence[Style]] = (_TEAM, _ALONE, _TOPIC, _LINE, *_TONES.values())
 
 
-def team(run: Run, shown: Shown, /) -> Node:
-    picked: AgentCall | None = shown.call if isinstance(shown, ShownChat) else None
+def team(run: Run, picked: AgentCall | None = None, /) -> Node:
     topics: Mapping[UUID, str] = _topics(run)
     return htmx.div(
         ui.graph(
@@ -99,7 +107,9 @@ def team(run: Run, shown: Shown, /) -> Node:
                     label=agent_name(call),
                     content=htmx.fragment(
                         htmx.div(
-                            _short(topics[call.identifier], limit=48 if picked is not None else 80),
+                            shortened(
+                                topics[call.identifier], limit=48 if picked is not None else 80
+                            ),
                             css=_TOPIC,
                         ),
                         _status_line(call),
@@ -125,9 +135,6 @@ def team(run: Run, shown: Shown, /) -> Node:
 
 def run_summary(run: Run, /) -> str:
     """What was done so far, i.e. 16 agents · 7 searches · 6 drafts · 5 articles · 58 s."""
-    done: Sequence[AgentCall] = tuple(
-        call for call in run.calls if isinstance(call.status, AgentAnswered)
-    )
     ended: datetime | None = max(
         (call.status.ended for call in run.calls if not isinstance(call.status, AgentWorking)),
         default=None,
@@ -135,8 +142,8 @@ def run_summary(run: Run, /) -> str:
     counts: Sequence[tuple[int, str]] = (
         (len(run.calls), "agent"),
         (sum(len(_searched(run, call)) for call in run.calls), "search"),
-        (sum(call.agent == "writer" for call in done), "draft"),
-        (sum(_articles(call) for call in done if call.agent == "manager"), "article"),
+        (_articles(run, writer_agent.identity.name), "draft"),
+        (_articles(run, manager_agent.identity.name), "article"),
     )
     return " · ".join(
         (
@@ -157,20 +164,25 @@ def call_topic(run: Run, call: AgentCall, /) -> str:
     return _topics(run)[call.identifier]
 
 
-def call_line(call: AgentCall, /) -> tuple[str, _Tone]:
-    """Status and time of the call in words."""
+def call_status(call: AgentCall, /) -> tuple[str, _Tone]:
     match call.status:
         case AgentWorking():
-            return (f"Working · {passed(call.started, None)}", "accent")
+            return ("Working", "accent")
 
-        case AgentAnswered(ended=ended):
-            return (f"Done · {passed(call.started, ended)}", "success")
+        case AgentAnswered():
+            return ("Done", "success")
 
-        case AgentFailed(ended=ended):
-            return (f"Failed · {passed(call.started, ended)}", "error")
+        case AgentFailed():
+            return ("Failed", "error")
 
-        case AgentStopped(ended=ended):
-            return (f"Stopped · {passed(call.started, ended)}", "warning")
+        case AgentStopped():
+            return ("Stopped", "warning")
+
+
+def call_time(call: AgentCall, /) -> str:
+    return passed(
+        call.started, None if isinstance(call.status, AgentWorking) else call.status.ended
+    )
 
 
 def passed(started: datetime, ended: datetime | None, /) -> str:
@@ -179,34 +191,38 @@ def passed(started: datetime, ended: datetime | None, /) -> str:
     return f"{seconds} s" if seconds < 60 else duration(seconds)  # noqa: PLR2004
 
 
-def _short(topic: str, /, *, limit: int) -> str:
-    """As much as fits in two lines of a box, all of it is told with the chat."""
-    if len(topic) <= limit:
-        return topic
+def shortened(text: str, /, *, limit: int) -> str:
+    if len(text) <= limit:
+        return text
 
-    words, _, _ = topic[:limit].rpartition(" ")
-    return f"{(words or topic[:limit]).rstrip(' .,;:·')}…"
+    words, _, _ = text[:limit].rpartition(" ")
+    return f"{(words or text[:limit]).rstrip(' .,;:·')}…"
 
 
 def _status_line(call: AgentCall, /) -> Node:
-    text, tone = call_line(call)
-    status, _, rest = text.partition(" ")
-    return htmx.div(htmx.span(status, css=_TONES[tone]), " ", rest, css=_LINE)
+    status, tone = call_status(call)
+    return htmx.div(htmx.span(status, css=_TONES[tone]), f" · {call_time(call)}", css=_LINE)
 
 
 def _topics(run: Run, /) -> Mapping[UUID, str]:
     """What each of the agents works on, in a few words."""
-    searched: Mapping[tuple[UUID, int], str] = _without_shared(
+    searched: Mapping[tuple[UUID, int], str] = without_lead(
         {
             (call.identifier, index): topic
             for call in run.calls
             for index, topic in enumerate(_searched(run, call))
-        }
+        },
+        subject=run.request.subject,
     )
     return {
         **{call.identifier: _topic(run, call) for call in run.calls},
-        **_without_shared(
-            {call.identifier: _written_topic(call) for call in run.calls if call.agent == "writer"}
+        **without_lead(
+            {
+                call.identifier: topic
+                for call in run.calls
+                if call.agent == writer_agent.identity.name and (topic := _written_topic(call))
+            },
+            subject=run.request.subject,
         ),
         **{
             identifier: " · ".join(
@@ -219,73 +235,71 @@ def _topics(run: Run, /) -> Mapping[UUID, str]:
 
 def _topic(run: Run, call: AgentCall, /) -> str:
     match call.agent, call.status:
-        case "manager", _:
+        case manager_agent.identity.name, _:
             return run.request.subject
 
-        case "curator", AgentAnswered(answer=answer):
+        case curator_agent.identity.name, AgentAnswered(answer=answer):
             groups: int = sum(isinstance(block, Topic) for block in read(answer.to_str()))
             return f"Found {_counted(groups, 'topic')}"
 
-        case "chief_editor", AgentAnswered():
-            return f"Selected {_counted(_articles(call), 'article')}"
+        case chief_editor_agent.identity.name, AgentAnswered(answer=answer):
+            return f"Selected {_counted(len(press_review_articles(answer)), 'article')}"
 
         case agent, _:
-            return _DOING.get(agent, "")
+            return _DOING.get(agent, "No topic was given")
 
 
 def _searched(run: Run, call: AgentCall, /) -> Sequence[str]:
     """Topics of the news searches the agent has asked for."""
     exchange = run.exchange(call)
     return tuple(
-        str(block.arguments.get("topic", ""))
+        " ".join(str(block.arguments.get("topic", "")).split()) or "No topic"
         for element in (exchange.context if exchange is not None else ())
         if isinstance(element, ModelOutput)
         for block in element.output
-        if isinstance(block, ModelToolRequest) and block.tool == "search_news"
+        if isinstance(block, ModelToolRequest) and block.tool == search_news.name
     )
 
 
-def _articles(call: AgentCall, /) -> int:
-    match call.status:
-        case AgentAnswered(answer=answer):
-            return len(press_review_articles(answer))
-
-        case _:
-            return 0
+def _articles(run: Run, agent: str, /) -> int:
+    """How many usable articles all calls of the agent gave."""
+    return sum(
+        len(press_review_articles(call.status.answer))
+        for call in run.calls
+        if call.agent == agent and isinstance(call.status, AgentAnswered)
+    )
 
 
 def _written_topic(call: AgentCall, /) -> str:
-    # the topic is escaped, tags follow it
-    return " ".join(unescape(call.request.to_str().partition("\n<")[0]).split())
+    # tags follow the topic
+    return " ".join(decoded(call.request.to_str().partition("\n<")[0]).split())
 
 
-_NUMBER: Final[re.Pattern[str]] = re.compile(r"\d+")
-_LEADING: Final[re.Pattern[str]] = re.compile(r"^\W+")  # i.e. a dash left of what was shared
+_LEAD_END: Final[re.Pattern[str]] = re.compile(r": | [\u2014\u2013-] ")
 
 
-def _without_shared[Key](topics: Mapping[Key, str], /) -> Mapping[Key, str]:
-    """The topics without the words all of them start with, numbers may differ."""
-    words: Sequence[Sequence[str]] = tuple(
-        [word.strip(",.:;") for word in _NUMBER.sub("#", topic).casefold().split()]
-        for topic in topics.values()
-    )
-    shared: int = 0
-    if len(words) > 1:
-        # at least one word is left of each
-        for column in zip(*(each[:-1] for each in words), strict=False):
-            if len(set(column)) > 1:
-                break
+def without_lead[Key](topics: Mapping[Key, str], /, *, subject: str) -> Mapping[Key, str]:
+    """The topics without what all of them start with - the subject of the press review or words
+    before a colon or a dash, which may be numbered in the order of the topics."""
+    if len(topics) < 2:  # noqa: PLR2004
+        return topics
 
-            shared += 1
+    # a capital letter after it may continue a name, i.e. AI and AI Act
+    about: re.Pattern[str] = re.compile(rf"(?i:{re.escape(' '.join(subject.split()))}) (?=[a-z])")
+    if all(about.match(topic) for topic in topics.values()):
+        topics = {key: about.sub("", topic, count=1) for key, topic in topics.items()}
 
-    left: Mapping[Key, str] = {
-        key: _LEADING.sub("", " ".join(topic.split()[shared:])) for key, topic in topics.items()
+    parts: Mapping[Key, Sequence[str]] = {
+        key: _LEAD_END.split(topic, maxsplit=1) for key, topic in topics.items()
     }
-    return {
-        # names like eVTOL are left as they are
-        key: topic[:1].upper() + topic[1:] if topic.partition(" ")[0].islower() else topic
-        for key, topic in left.items()
+    leads: AbstractSet[str] = {
+        lead.casefold().removesuffix(f" {number}")
+        for number, (lead, *_) in enumerate(parts.values(), start=1)
     }
+    if len(leads) > 1 or any(len(part) == 1 for part in parts.values()):
+        return topics
+
+    return {key: rest for key, (_, rest) in parts.items()}
 
 
 def _counted(count: int, name: str, /) -> str:

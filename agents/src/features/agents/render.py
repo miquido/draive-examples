@@ -1,48 +1,78 @@
 import re
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from typing import Final
-from xml.sax.saxutils import unescape  # nosec: B406
 
-from draive import MultimodalContent
+from draive import MultimodalContent, State
+
+from features.agents.reading import Draft, Source, Sources, decoded, read, taken
 
 __all__ = (
+    "PressReviewArticle",
     "press_review_articles",
     "render_press_review",
 )
 
 
-# models happen to repeat the sources within the text, they are listed above it already
-_CITATION: Final[re.Pattern[str]] = re.compile(r"\s*<source>.*?</source>", re.DOTALL)
+class PressReviewArticle(State):
+    """An article fit for a press review, with the title and the body as the agent wrote them."""
+
+    title: str
+    sources: Sequence[Source]
+    body: str
 
 
-def render_press_review(content: MultimodalContent) -> str:
-    """Markdown of the articles selected by the chief editor, empty when there is none."""
-    return "\n\n---\n\n".join(press_review_articles(content))
-
-
-def press_review_articles(content: MultimodalContent) -> Sequence[str]:
-    """Markdown of each article selected by the chief editor."""
+def press_review_articles(content: MultimodalContent) -> Sequence[PressReviewArticle]:
+    """Articles selected by the chief editor, or drafts of a writer without the unusable ones."""
+    text: str = content.to_str()
     # when the manager called chief editor more than once the last selection is the final one
-    selections = content.tags("selected_articles")
-    articles = (selections[-1].content if selections else content).tags("article")
-    return tuple(rendered for article in articles if (rendered := _rendered(article.content)))
+    _, opening, selected = text.rpartition("</selected_articles>")[0].rpartition(
+        "<selected_articles>"
+    )
+    return tuple(
+        article
+        for block in read(selected if opening else text)
+        if isinstance(block, Draft) and (article := _article(block)) is not None
+    )
 
 
-def _rendered(article: MultimodalContent) -> str | None:
+def render_press_review(articles: Sequence[PressReviewArticle]) -> str:
+    """Markdown of the articles."""
+    return "\n\n---\n\n".join(
+        f"## {article.title}\n"
+        + "".join(
+            f"- {source.published_at or 'unknown'} | {source.url}\n" for source in article.sources
+        )
+        + f"\n{article.body}"
+        for article in articles
+    )
+
+
+def _article(draft: Draft) -> PressReviewArticle | None:
     # a single line without heading marks of its own
-    title: str = " ".join(_tag_text(article, "title").split()).lstrip("# ")
-    body: str = _CITATION.sub("", _tag_text(article, "body")).strip()
+    title: str = " ".join((draft.title or "").split()).lstrip("# ")
+    sources: Sequence[Source] = tuple(
+        source
+        for block in read(draft.rest)
+        if isinstance(block, Sources)
+        for source in block.sources
+    )
+    body: str = _without_sources(draft.body or "", {source.url for source in sources})
     if not title or title.casefold().startswith("invalid source") or not body:
         return None
 
-    sources: str = "".join(
-        f"- {_tag_text(source.content, 'published_at') or 'unknown'} | {unescape(url)}\n"
-        for source in article.tags("source")
-        if (url := _tag_text(source.content, "url"))
-    )
-    return f"## {title}\n{sources}\n{body}"
+    return PressReviewArticle(title=title, sources=sources, body=body)
 
 
-def _tag_text(content: MultimodalContent, name: str) -> str:
-    tag = content.tag(name)
-    return tag.content.to_str().strip() if tag is not None else ""
+_SOURCE: Final[re.Pattern[str]] = re.compile(
+    r"(?<!\s)\s*+<source>((?:[^<]++|<(?!/?source>))*+)</source>"
+)
+
+
+def _without_sources(text: str, listed: AbstractSet[str]) -> str:
+    # models happen to repeat the sources within the text, they are listed above it already
+    def left(source: re.Match[str]) -> str:
+        url: str = decoded(taken(source[1], "url")[0] or source[1].strip())
+        return "" if url in listed else source[0]
+
+    return _SOURCE.sub(left, text).strip()

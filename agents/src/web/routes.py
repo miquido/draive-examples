@@ -22,7 +22,7 @@ from starlette.responses import Response
 
 from features.agents import PressReviewRequest
 from web import views
-from web.runs import Run, Runs, RunsMemory, TooManyRuns
+from web.runs import Preparation, Run, Runs, RunsMemory, TooManyRuns
 from web.shown import shown_by
 
 __all__ = (
@@ -55,7 +55,7 @@ async def start_run(request: Request) -> Response:
 
         case form:
             try:
-                run: Run = _runs().start(
+                started: Preparation = _runs().start(
                     PressReviewRequest(
                         subject=form.subject,
                         days_back=form.days_back,
@@ -66,12 +66,12 @@ async def start_run(request: Request) -> Response:
             except TooManyRuns:
                 return update(views.start_form(values, views.TOO_MANY_RUNS), status_code=409)
 
-            return update(navigate=Endpoint(run_page, run=str(run.identifier)))
+            return update(navigate=Endpoint(run_page, run=str(started.run.identifier)))
 
 
 async def run_page(request: Request) -> Response:
     """The page of a run - to htmx, which asks when something is picked there, only its content."""
-    run: Run = _run(request)
+    run: Run = _preparation(request).run
     content: Node = views.run_content(run, shown_by(request, run))
     asked = htmx.request(request)
     if asked is not None and asked.partial:
@@ -86,17 +86,17 @@ async def run_page(request: Request) -> Response:
 
 
 async def run_updates(request: Request) -> Response:
-    run: Run = _run(request)
+    run: Run = _preparation(request).run
     return fragment_response(views.run_updates(run, shown_by(request, run)))
 
 
 async def run_changes(request: Request) -> Response:
-    return event_stream_response(_changes(_run(request)))
+    return event_stream_response(_changes(_preparation(request)))
 
 
-async def _changes(run: Run, /) -> AsyncGenerator[Node | ServerEvent]:
+async def _changes(preparation: Preparation, /) -> AsyncGenerator[Node | ServerEvent]:
     # only tells that there is something new - what a page shows depends on the call picked there
-    async with ctx.closing(_runs().follow(run.identifier, seconds=_CHANGES_SECONDS)) as states:
+    async with ctx.closing(preparation.follow(seconds=_CHANGES_SECONDS)) as states:
         async for state in states:
             yield ServerEvent(name=changed(views.RUN_CHANGES))
             if not state.working:
@@ -104,7 +104,7 @@ async def _changes(run: Run, /) -> AsyncGenerator[Node | ServerEvent]:
 
 
 async def stop_run(request: Request) -> Response:
-    _runs().stop(_run(request).identifier)
+    _preparation(request).stop()
     return Response(status_code=204)  # the page is told once the agents have stopped
 
 
@@ -112,10 +112,10 @@ def _runs() -> RunsMemory:
     return ctx.state(Runs).memory
 
 
-def _run(request: Request, /) -> Run:
+def _preparation(request: Request, /) -> Preparation:
     identifier: UUID = request.path_params["run"]
-    run: Run | None = _runs().run(identifier)
-    if run is None:
+    preparation: Preparation | None = _runs().preparation(identifier)
+    if preparation is None:
         raise HTTPException(404)
 
-    return run
+    return preparation

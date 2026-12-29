@@ -53,21 +53,21 @@ model belongs to its provider.
 make web   # runs the web page at http://127.0.0.1:8890 (WEB_PORT)
 ```
 
-Each box of the graph is one call of an agent, it appears when the call starts and tells what the
-agent works on, its status and its time. Pick one to read its whole exchange as a chat, also while it
-works: what it was asked, the tools it called with their arguments and results, and what it answered.
-A call of another agent links to the chat of that agent. Sources, articles and arguments are laid out
-to be read, "Show raw" gives the exact text. "Read the press review" takes the place of "Stop" when
-the run is done.
+Each box of the graph is one call of an agent, it appears when the call starts. Pick one to read its
+whole exchange as a chat, also while it works: what it was asked, the tools it called and what it
+answered. "Show raw" gives the exact text. "Read the press review" takes the place of "Stop" when the
+run is done.
 
-A run goes on when its page is closed, the start page lists the
-latest ones - stop those you do not need. The model and its provider are chosen with
-`PRESS_REVIEW_MODEL` and `PRESS_REVIEW_MODEL_PROVIDER`, as in the terminal.
+A run goes on when its page is closed. The start page lists the latest ones - open one you do not need
+and stop it there. The language, the country and the model are not a part of the form: the first two can
+be set only in the terminal, the model and its provider also with `PRESS_REVIEW_MODEL` and
+`PRESS_REVIEW_MODEL_PROVIDER`.
 
-There is no sign in and each run costs money on your keys, so the server listens on this computer
-only and refuses requests made by other sites. Add a sign in, like the [chat](../chat) has, before
-letting anyone else reach it. At most two runs work at once. They are kept in memory, the latest ten
-of them, and are gone when the server stops.
+There is no sign in and each run costs money on your keys, so the server listens on this computer only
+and refuses requests of other sites which would change something. Add a sign in, like the
+[chat](../chat) has, before letting anyone else reach it - then change `--host` of `make web` in the
+`Makefile` and `allowed_hosts` in `src/web/application.py`. At most two runs work at once. The latest
+ten runs are kept in the memory of the server and are gone when it stops.
 
 ## Evaluation
 

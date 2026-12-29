@@ -1,17 +1,27 @@
-from collections.abc import MutableSequence
+from collections.abc import MutableSequence, Sequence
 from datetime import UTC, datetime
-from typing import Final
+from typing import Annotated, Final
 
-from draive import MultimodalContent, MultimodalContentPart, ProcessingEvent, State, ctx
+from draive import (
+    MultimodalContent,
+    MultimodalContentPart,
+    ProcessingEvent,
+    State,
+    Verifier,
+    ctx,
+)
 
 from features.agents.manager import manager_agent
-from features.agents.render import render_press_review
+from features.agents.render import PressReviewArticle, press_review_articles
 
 __all__ = (
     "ARTICLES_TARGET",
     "COUNTRY",
     "DAYS_BACK",
     "LANGUAGE",
+    "MAX_ARTICLES_TARGET",
+    "MAX_DAYS_BACK",
+    "MAX_SUBJECT_LENGTH",
     "PressReviewRequest",
     "prepare_press_review",
 )
@@ -22,17 +32,40 @@ ARTICLES_TARGET: Final[int] = 5
 LANGUAGE: Final[str] = "en-US"
 COUNTRY: Final[str] = "global"
 
+MAX_SUBJECT_LENGTH: Final[int] = 500
+MAX_DAYS_BACK: Final[int] = 365
+MAX_ARTICLES_TARGET: Final[int] = 20
+
+
+def _verify_subject(value: str) -> str:
+    if not value.strip() or len(value) > MAX_SUBJECT_LENGTH:
+        raise ValueError(f"Subject must have from 1 to {MAX_SUBJECT_LENGTH} characters")
+
+    return value
+
+
+def _positive(name: str, *, limit: int) -> Verifier[int]:
+    def verify(value: int) -> int:
+        if not 1 <= value <= limit:
+            raise ValueError(f"{name} must be from 1 to {limit}")
+
+        return value
+
+    return Verifier(verify)
+
 
 class PressReviewRequest(State):
-    subject: str
-    days_back: int = DAYS_BACK
-    articles_target: int = ARTICLES_TARGET
+    subject: Annotated[str, Verifier(_verify_subject)]
+    days_back: Annotated[int, _positive("Days back", limit=MAX_DAYS_BACK)] = DAYS_BACK
+    articles_target: Annotated[int, _positive("Articles target", limit=MAX_ARTICLES_TARGET)] = (
+        ARTICLES_TARGET
+    )
     language: str = LANGUAGE
     country: str = COUNTRY
 
 
-async def prepare_press_review(request: PressReviewRequest) -> str:
-    """Markdown of the press review, empty when no article was left.
+async def prepare_press_review(request: PressReviewRequest) -> Sequence[PressReviewArticle]:
+    """Articles of the press review, there may be none left.
 
     The agents use the model, the web and Tavily of the current scope.
     """
@@ -45,7 +78,7 @@ async def prepare_press_review(request: PressReviewRequest) -> str:
             else:
                 parts.append(chunk)
 
-    return render_press_review(MultimodalContent.of(*parts))
+    return press_review_articles(MultimodalContent.of(*parts))
 
 
 def _message(request: PressReviewRequest) -> str:

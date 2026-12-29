@@ -1,5 +1,7 @@
 from draive import Agent
 
+from features.agents.activity import observed
+
 __all__ = ("chief_editor_agent",)
 
 CHIEF_EDITOR_INSTRUCTIONS = """
@@ -94,8 +96,11 @@ Return only this structure:
 """.strip()
 
 
-chief_editor_agent = Agent.generative(
-    "chief_editor",
-    description="Reviews drafts, rejects unfit ones, and selects the final distinct article batch",
-    instructions=CHIEF_EDITOR_INSTRUCTIONS,
+chief_editor_agent = observed(
+    Agent.generative(
+        "chief_editor",
+        description="Reviews drafts, rejects unfit ones, and selects the final distinct"
+        " article batch",
+        instructions=CHIEF_EDITOR_INSTRUCTIONS,
+    )
 )

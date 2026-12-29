@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Final, assert_never
 
@@ -32,19 +33,22 @@ from features.agents.reading import (
     Source,
     Sources,
     Topic,
+    decoded,
     read,
 )
 from web.runs import Run
 from web.shown import ShownChat, ShownTeam, showing
-from web.team import agent_name, call_line, call_topic
+from web.team import agent_name, call_status, call_time, call_topic, shortened
 
 __all__ = (
     "EXCHANGE_STYLES",
+    "TEXT",
     "exchange",
     "exchange_head",
     "exchange_log",
     "head_target",
     "log_target",
+    "sources_list",
 )
 
 _LONG: Final[int] = 4_000  # characters, longer texts are opened on demand
@@ -64,16 +68,22 @@ _EXCHANGE: Final[Style] = htmx.style(
     overflow_wrap="anywhere",
     when={
         " > [role=log]": {
+            "display": "flex",
+            "flex-direction": "column",
+            "gap": "1rem",
             "flex": "1",
             "min-height": 0,
             "max-height": "none",
+            "overflow-y": "auto",
+            "overscroll-behavior": "contain",
+            "scrollbar-gutter": "stable",
             # no frame, as the messages stand on the page
             "padding": 0,
             "background": "none",
             "border-color": "transparent",
         },
         " [role=log] > *": {"flex": "none"},
-        " dl": {"grid-template-columns": "max-content minmax(0, 1fr)"},
+        " dl": {"grid-template-columns": "max-content minmax(0, 1fr)", "column-gap": "1rem"},
     },
     media={
         "(max-width: 899.98px)": {
@@ -86,7 +96,7 @@ _EXCHANGE: Final[Style] = htmx.style(
         }
     },
 )
-_TEXT: Final[Style] = htmx.style(margin=0, white_space="pre-wrap")
+TEXT: Final[Style] = htmx.style(margin=0, white_space="pre-wrap")
 _SOURCES: Final[Style] = htmx.style(
     display="grid",
     gap="0.5rem",
@@ -95,7 +105,7 @@ _SOURCES: Final[Style] = htmx.style(
     list_style="none",
 )
 
-EXCHANGE_STYLES: Final[Sequence[Style]] = (_EXCHANGE, _TEXT, _SOURCES)
+EXCHANGE_STYLES: Final[Sequence[Style]] = (_EXCHANGE, TEXT, _SOURCES)
 
 
 def head_target(call: AgentCall, /) -> Target:
@@ -123,7 +133,7 @@ def exchange_head(run: Run, shown: ShownChat, /) -> Node:
     return htmx.div(
         ui.section(
             title=agent_name(call),
-            description=call_line(call)[0],
+            description=f"{call_status(call)[0]} · {call_time(call)}",
             actions=ui.hstack(
                 ui.button(
                     f"Called by {agent_name(caller)}",
@@ -150,10 +160,17 @@ def exchange_head(run: Run, shown: ShownChat, /) -> Node:
 
 
 def exchange_log(run: Run, shown: ShownChat, /) -> Node:
-    return ui.chat_log(
+    label: str = f"Chat of {agent_name(shown.call)}"
+    if isinstance(shown.call.status, AgentWorking):
+        return ui.chat_log(*_items(run, shown), label=label, id=log_target(shown.call))
+
+    # one which is over is read from its beginning, `chat_log` always opens at the end
+    return htmx.div(
         *_items(run, shown),
-        label=f"Chat of {agent_name(shown.call)}",
-        id=log_target(shown.call),
+        id=log_target(shown.call).id,
+        role="log",
+        aria_label=label,
+        tabindex=0,
     )
 
 
@@ -170,7 +187,7 @@ def _items(run: Run, shown: ShownChat, /) -> Iterator[Node]:
         yield ui.chat_step(
             "Instructions",
             # they only describe the tags, there is nothing to read out of them
-            htmx.p(asked.instructions, css=_TEXT),
+            htmx.p(asked.instructions, css=TEXT),
             description=_size(asked.instructions),
             id=f"instructions-{key}",
         )
@@ -285,7 +302,7 @@ def _tool(
     )
     result: MultimodalContent | None = _result(shown.call, request, response, called)
     return ui.chat_step(
-        agent_name(called) if called is not None else request.tool,
+        agent_name(called) if called is not None else request.tool.strip() or "Unnamed tool",
         htmx.div(
             ui.button(
                 f"Open the chat of {agent_name(called)}",
@@ -362,8 +379,11 @@ def _tool_status(
 
 
 def _summary(arguments: Mapping[str, BasicValue], /) -> str | None:
-    text: str = ", ".join(str(value) for value in arguments.values())
-    return f"{text[:100]}…" if len(text) > 100 else text or None  # noqa: PLR2004
+    # the rest is told when it is opened
+    text: str = ", ".join(
+        str(value) for value in arguments.values() if isinstance(value, str | int | float)
+    ).strip()
+    return shortened(text, limit=100) or None
 
 
 # --- what they say ---
@@ -374,11 +394,12 @@ def _arguments(arguments: Mapping[str, BasicValue], /, *, raw: bool) -> Node:
         return ui.json_block(dict(arguments), label="Arguments")
 
     return ui.key_values(
-        *(
-            Term(name=name.replace("_", " ").capitalize(), value=_value(value))
-            for name, value in arguments.items()
-        )
+        *(Term(name=_field_name(name), value=_value(value)) for name, value in arguments.items())
     )
+
+
+def _field_name(name: str, /) -> str:
+    return name.replace("_", " ").strip().capitalize()
 
 
 def _value(value: BasicValue, /) -> Node:
@@ -390,11 +411,13 @@ def _value(value: BasicValue, /) -> Node:
             isinstance(item, Mapping) and {"url"} <= item.keys() <= {"url", "published_at"}
             for item in items
         ):
-            return _sources(
+            return sources_list(
                 [
                     Source(
                         url=str(item["url"]),
-                        published_at=str(item.get("published_at", "")),
+                        published_at=str(published_at)
+                        if (published_at := item.get("published_at")) is not None
+                        else None,
                     )
                     for item in items
                     if isinstance(item, Mapping)
@@ -419,32 +442,36 @@ def _written(text: str, /, *, raw: bool) -> Node:
 def _block(block: Block, /) -> Node:
     match block:
         case Plain(text=text):
-            return _plain(text)
+            return _plain(decoded(text))
 
         case Fields(values=values):
-            return ui.key_values(*(Term(name=name, value=value) for name, value in values))
+            return ui.key_values(
+                *(Term(name=_field_name(name), value=decoded(value)) for name, value in values)
+            )
 
         case Sources(sources=sources):
-            return _sources(sources)
+            return sources_list(sources)
 
         case Topic(description=description, rest=rest):
             return ui.vstack(
-                ui.heading(description or "Topic", level=4),
+                ui.heading(decoded(description or "Topic"), level=4),
                 _written(rest, raw=False),
                 gap="small",
             )
 
         case Draft(title=title, body=body, rest=rest):
             return ui.vstack(
-                ui.heading(title or "Untitled", level=4),
+                ui.heading(decoded(title or "Untitled"), level=4),
                 _written(rest, raw=False),
-                _plain(body),
+                _plain(decoded(body or "")),
                 gap="small",
             )
 
         case Page(url=url, text=text):
             return ui.disclosure(
-                f"{url or 'Page'} · {_size(text)}", _link(url, url), htmx.p(text, css=_TEXT)
+                f"{(url or '').strip() or 'Page'} · {_size(text)}",
+                _link(url, url) if url else None,
+                htmx.p(text, css=TEXT),
             )
 
         case _:
@@ -452,30 +479,32 @@ def _block(block: Block, /) -> Node:
 
 
 def _plain(text: str, /) -> Node:
-    content: Node = htmx.p(text, css=_TEXT)
+    content: Node = htmx.p(text, css=TEXT)
     if len(text) <= _LONG:
         return content
 
-    return ui.disclosure(f"{text[:100].strip()}… · {_size(text)}", content)
+    return ui.disclosure(f"{shortened(text.strip(), limit=100)} · {_size(text)}", content)
 
 
-def _sources(sources: Sequence[Source], /) -> Node:
-    return htmx.ul(
-        *(
-            htmx.li(
-                _link(source.title or source.url, source.url),
-                htmx.div(ui.text(details, tone="muted", size="small", inline=True))
-                if (
-                    details := " · ".join(
-                        part for part in (source.published_at, source.publisher) if part
-                    )
-                )
-                else None,
-                _plain(source.description) if source.description else None,
-            )
-            for source in sources
-        ),
-        css=_SOURCES,
+# search engines leave it in titles of what they find
+_INLINE_MARKUP: Final[re.Pattern[str]] = re.compile(
+    r"</?(?:a|b|br|em|font|i|mark|small|span|strong|sub|sup|u)(?:\s[^<>]*+)?/?>", re.IGNORECASE
+)
+
+
+def sources_list(sources: Sequence[Source], /) -> Node:
+    return htmx.ul(*(_source(source) for source in sources), css=_SOURCES)
+
+
+def _source(source: Source, /) -> Node:
+    title: str = _INLINE_MARKUP.sub("", decoded(source.title or "")).strip()
+    details: str = " · ".join(part for part in (source.published_at, source.publisher) if part)
+    return htmx.li(
+        _link(title or source.url, source.url),
+        htmx.div(ui.text(decoded(details), tone="muted", size="small", inline=True))
+        if details
+        else None,
+        _plain(decoded(source.description)) if source.description else None,
     )
 
 
