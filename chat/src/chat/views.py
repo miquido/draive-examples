@@ -5,6 +5,7 @@ from typing import Final, Literal
 from uuid import UUID
 
 from draive import (
+    BasicValue,
     ConversationTurn,
     ConversationUserTurn,
     MultimodalContent,
@@ -531,8 +532,12 @@ def _written(
 
 
 def _tool(tool: ChatTool, /, *, id: str) -> Node:  # noqa: A002
-    arguments: Node = ui.json_block(dict(tool.request.arguments), label="Arguments")
-    summary: str = ", ".join(str(value) for value in tool.request.arguments.values()).strip()
+    # sorted, the database does not keep the order they were given in
+    named: dict[str, BasicValue] = dict(sorted(tool.request.arguments.items()))
+    arguments: Node = ui.json_block(named, label="Arguments")
+    summary: str = ", ".join(
+        f"{name}: {value}" if len(named) > 1 else str(value) for name, value in named.items()
+    ).strip()
     if tool.response is None:
         return ui.chat_step(
             tool.request.tool,
