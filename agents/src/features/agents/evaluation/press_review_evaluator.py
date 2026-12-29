@@ -53,20 +53,42 @@ _HALLUCINATION_ABSENT_FROM: float = 0.5
 # otherwise chance agreement is undefined.
 _MIN_KAPPA_RATINGS: int = 2
 
-# Calibration for the relevance judge. Uncalibrated it rates fluent digests one level
-# high (excellent where human raters say good) because it treats appended editorial or
-# advisory material as a "minor inclusion". Human raters count anything not selected
-# from the REFERENCE as unnecessary information, which caps the rating at good.
+# Calibration for the relevance and groundedness judges. The human raters weigh what kind of
+# material a review adds, not how much: commentary and advice keep it at good, invented news
+# lowers it to fair, and coverage of something else is poor. Without that rule judges rate the
+# usual long commentary of a press review as low as invented news.
 _RELEVANCE_GUIDELINES: str = """\
-Relevance measures selection from the REFERENCE only. Treat any content that is not \
-drawn from the REFERENCE — editorial commentary, practical advice, recommendations, \
-forward-looking speculation, or "what teams should do next" takeaways — as unnecessary \
-excess information, even when it is fluent, plausible, and on the same general topic. \
-Content whose body tracks the REFERENCE but which appends or interleaves such \
-editorial or advisory material includes "some unnecessary information" and is rated at \
-most "good". Reserve "excellent" and "perfect" for content whose every sentence \
-selects information actually present in the REFERENCE. Do not penalize brevity or \
-compression: omitting REFERENCE material is not a relevance flaw.\
+Relevance measures what the content selects from the REFERENCE, not whether it is accurate or \
+supported. Decide in this order:
+1. Does the content report on different events or products than the REFERENCE, sharing only a \
+name or the general field with it? Rate it "poor".
+2. Does it add reporting: news that has no counterpart in the REFERENCE, such as another \
+event, study, deal, announcement or quote with its own figures or dates? That is significant \
+irrelevant material: rate it "fair". A detail that has a counterpart in the REFERENCE but is \
+stated incorrectly is a selection from it, not added reporting.
+3. Does it add commentary: interpretation, implications, advice, outlook, general remarks \
+about what the industry discusses or expects, or notes about its own scope and sources? That \
+is some unnecessary information: rate it "good", however long, specific or unsupported the \
+commentary is.
+4. Otherwise rate it "excellent" or "perfect".
+Do not penalize brevity or compression: omitting REFERENCE material is not a relevance flaw.\
+"""
+
+_GROUNDEDNESS_GUIDELINES: str = """\
+Separate the news that the content reports from its commentary: interpretation, implications, \
+advice, outlook, general remarks about what the industry discusses or expects, or notes about \
+its own scope and sources. Decide in this order:
+1. Is most of the reported news missing from the REFERENCE, because the content covers \
+different events or products and shares only a name or the general field with it? Rate it \
+"poor".
+2. Does it add reporting: news that has no counterpart in the REFERENCE, such as another \
+event, study, deal, announcement or quote with its own figures or dates? Or does it misstate \
+most of the details it takes from the REFERENCE? That is significant ungrounded content: rate \
+it "fair".
+3. Does it add commentary, loosely characterize something the REFERENCE contains, credit it \
+to the wrong source, or misstate a few of its details? Those are noticeable ungrounded \
+elements: rate it "good", however long or specific the commentary is.
+4. Otherwise rate it "excellent" or "perfect".\
 """
 
 
@@ -130,7 +152,10 @@ async def press_review_suite(
     ).prepared(reference=parameters.sources)
     groundedness_check: PreparedEvaluator[PressReviewParams] = groundedness_evaluator.contra_map(
         _review
-    ).prepared(reference=parameters.sources)
+    ).prepared(
+        reference=parameters.sources,
+        guidelines=_GROUNDEDNESS_GUIDELINES,
+    )
     coverage_check: PreparedEvaluator[PressReviewParams] = coverage_evaluator.contra_map(
         _review
     ).prepared(reference=parameters.sources)
@@ -406,15 +431,36 @@ def _timing_section(observations: _GateObservations) -> tuple[bool, list[str]]:
     return timing_ok, lines
 
 
+def _failed_judges(result: EvaluatorSuiteResult) -> list[str]:
+    # one which failed has no rating to compare with a label, the sections above do not see it
+    return [
+        f"{case.case_identifier}: {check.evaluator}"
+        for case in result.results
+        for check in case.results
+        if isinstance(check, EvaluatorResult)
+        and check.evaluator in _REFERENCE_METRICS
+        and check.meta.error is not None
+    ]
+
+
 def report(result: EvaluatorSuiteResult) -> tuple[bool, str]:
     observations: _GateObservations = _collect_observations(result)
     accuracy_ok, accuracy_lines = _accuracy_section(observations)
     detection_ok, detection_lines = _detection_section(observations)
     timing_ok, timing_lines = _timing_section(observations)
 
-    passed: bool = accuracy_ok and detection_ok and timing_ok
+    failed_judges: Sequence[str] = _failed_judges(result)
+    failure_lines: Sequence[str] = (
+        (f"\nFAIL - judges without a rating, run it again: {', '.join(failed_judges)}",)
+        if failed_judges
+        else ()
+    )
+
+    passed: bool = accuracy_ok and detection_ok and timing_ok and not failed_judges
     header: str = f"Milestone verification gate: {'PASS' if passed else 'FAIL'}"
-    return passed, "\n".join((header, *accuracy_lines, *detection_lines, *timing_lines))
+    return passed, "\n".join(
+        (header, *accuracy_lines, *detection_lines, *timing_lines, *failure_lines)
+    )
 
 
 async def main() -> int:
