@@ -2,7 +2,7 @@ import re
 from collections.abc import Mapping
 from ipaddress import ip_address
 from typing import Final
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 from draive import HTTPClient, HTTPClientError, HTTPResponse, asynchronous
@@ -21,16 +21,8 @@ class PageUnavailable(Exception):
 
 async def page_text(url: str) -> str:
     """Readable text of an article, read from its page or by Tavily when the page gives none."""
-    if not _is_public(url):
-        raise PageUnavailable("Only public http(s) urls are allowed")
-
     try:
-        response: HTTPResponse = await HTTPClient.get(
-            url=url,
-            headers=_BROWSER_HEADERS,
-            timeout=_REQUEST_TIMEOUT,
-            follow_redirects=True,
-        )
+        response: HTTPResponse = await _page(url)
         if response.status_code >= _HTTP_ERROR_STATUS:
             raise PageUnavailable(f"Page access failed with status {response.status_code}")
 
@@ -47,6 +39,31 @@ async def page_text(url: str) -> str:
 
     except TavilyError as exc:
         raise PageUnavailable(f"Page has no readable text: {exc}") from exc
+
+
+async def _page(url: str) -> HTTPResponse:
+    # redirects are followed here, not by the client, to check where each of them leads
+    for _ in range(_MAX_REDIRECTS + 1):
+        if not _is_public(url):
+            raise PageUnavailable("Only public http(s) urls are allowed")
+
+        response: HTTPResponse = await HTTPClient.get(
+            url=url,
+            headers=_BROWSER_HEADERS,
+            timeout=_REQUEST_TIMEOUT,
+            follow_redirects=False,
+        )
+        location: str | None = response.headers.get("location")
+        if response.status_code not in _HTTP_REDIRECTS or not location:
+            return response
+
+        try:
+            url = urljoin(url, location)
+
+        except ValueError as exc:
+            raise HTTPClientError("Malformed redirect", url=url) from exc
+
+    raise HTTPClientError("Too many redirects", url=url)  # as the client does
 
 
 def _is_public(url: str) -> bool:
@@ -70,28 +87,40 @@ def _is_public(url: str) -> bool:
         return address.is_global and not address.is_multicast
 
     except ValueError:
-        return True  # a name, not an address
+        # a name, not an address - unless it ends with a number, like 127.1 which is one for the
+        # system while no domain does so
+        return not host.rpartition(".")[2][:1].isdigit()
 
 
 @asynchronous  # parsing takes long enough to hold everything else running
 def _html_text(body: bytes) -> str | None:
-    if _BLOCK_PAGE_PATTERN.search(body[:50_000].decode(errors="ignore")):
+    soup: BeautifulSoup = BeautifulSoup(body, "html.parser")
+    for tag in soup.select(_BLOCKED_SELECTOR):
+        tag.decompose()
+
+    page: str = _tag_text(soup)
+    # only the beginning, an article may mention any of these further on
+    if _BLOCK_PAGE_PATTERN.search(page[:_BLOCK_PAGE_LENGTH]):
         return None  # asks to prove being human instead of showing the article
 
-    soup: BeautifulSoup = BeautifulSoup(body, "html.parser")
-    for tag in (*soup.select(_BLOCKED_SELECTOR), *soup.find_all(_is_noise)):
-        tag.decompose()
+    for tag in soup.find_all(_is_noise):
+        # one with most of the text has the article inside, i.e. <body class="right-sidebar">
+        if len(_tag_text(tag)) < len(page) / 2:
+            tag.decompose()
 
     text: str = _article_text(soup)
     if len(text) < _MIN_TEXT_LENGTH:
         text = _trimmed(_tag_text(soup.body or soup))
 
-    return text or None
+    return text if len(text) >= _MIN_TEXT_LENGTH else None
 
 
 _HTTP_ERROR_STATUS: Final[int] = 400
+_HTTP_REDIRECTS: Final[frozenset[int]] = frozenset((301, 302, 303, 307, 308))
+_MAX_REDIRECTS: Final[int] = 5
 _REQUEST_TIMEOUT: Final[float] = 20.0
 _MIN_TEXT_LENGTH: Final[int] = 200
+_BLOCK_PAGE_LENGTH: Final[int] = 1000
 _BLOCKED_SELECTOR: Final[str] = ",".join(
     (
         "script",
@@ -148,7 +177,7 @@ _POST_ARTICLE_PATTERN: Final[re.Pattern[str]] = re.compile(
 )
 _BLOCK_PAGE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(access denied|forbidden|enable javascript|verify you are human|captcha|"
-    r"attention required|request blocked|security check|cf-browser-verification|"
+    r"attention required|request blocked|security check|"
     r"please turn javascript on|bot detection)",
     re.IGNORECASE,
 )

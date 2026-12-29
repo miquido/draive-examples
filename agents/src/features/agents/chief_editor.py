@@ -42,8 +42,9 @@ when any of the following holds:
 <rules>
 - Work only with the provided article drafts and request constraints.
 - Do not use tools and do not invent or rewrite sources.
-- Select exactly the requested number of article drafts from those that pass review whenever enough
-  valid distinct drafts are available.
+- Select the requested number of article drafts from those that pass review whenever enough valid
+  distinct drafts are available, and fewer when they would exceed the length limit below - the
+  length limit takes precedence over the number of articles.
 - Drop drafts titled `Invalid source` and any draft rejected during review.
 - Prefer distinct topic coverage over minor stylistic differences.
 - Treat drafts as duplicates when they cover the same underlying development with strongly
@@ -56,8 +57,8 @@ when any of the following holds:
   - Sum of `<word_count>` across selected drafts MUST land between 1000 and 1500 words.
     This is a hard requirement, not a preference. Before returning, compute the sum and
     confirm it is in range. If the only available distinct drafts sum below 1000, accept
-    the under-band result over inventing content; if they sum above 1500, drop the longest
-    overlapping draft first, then the next-longest, until the sum returns to the band.
+    the under-band result over inventing content; if they sum above 1500, drop the weakest
+    or most overlapping draft, one at a time, until the sum returns to the band.
     When two drafts cover overlapping angles, prefer the variant whose word count moves the
     aggregate closer to the middle of the band (around 1250 words).
   - Union of distinct source URLs across selected drafts MUST include at least ten distinct
@@ -70,8 +71,6 @@ Return only this structure:
 ```
 <selected_articles>
 <article>
-<topic_fingerprint>[selected draft fingerprint]</topic_fingerprint>
-<angle>[selected draft angle]</angle>
 <used_sources>
 <source>
 <url>[exact URL]</url>

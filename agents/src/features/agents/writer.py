@@ -8,9 +8,13 @@ from draive import (
     Description,
     ModelInput,
     MultimodalContent,
+    MultimodalContentPart,
+    MultimodalTag,
+    ProcessingEvent,
     State,
     Step,
     StepState,
+    TextContent,
     ToolOutputChunk,
     Verifier,
     ctx,
@@ -52,7 +56,7 @@ Only successfully fetched sources appear there; failed fetches are omitted, so t
  successfully, use and cite at least two of them.
 - Preserve exact URLs for all used sources. Copy each `<published_at>` value verbatim from the\
  topic's source metadata; never reformat, change the year, or read a date off the page body.
-- Target ~300 words of body content, unless the request specifies a different word budget.
+- Write the body in about `<word_budget>` words and never exceed that number.
 - If `<fetched_sources>` contains no usable source content, do not write an article: return a\
  single article whose `<title>` is exactly `Invalid source` and whose `<body>` is empty.
 </rules>
@@ -168,7 +172,8 @@ def _verify_sources(value: Sequence[ArticleSource]) -> Sequence[ArticleSource]:
 # name a topic group there, leaving the writer without sources. Arguments can't be left out.
 @tool(description="Request an article draft from the writer, which knows only what is passed here")
 async def write_article(
-    topic: Annotated[str, "Topic and angle of the article, with its word budget and other notes"],
+    topic: Annotated[str, "Topic and angle of the article, with other notes"],
+    words: Annotated[int, "Word budget of the article body"],
     sources: Annotated[
         Sequence[ArticleSource],
         Description("All sources of the topic group, the most relevant first"),
@@ -180,8 +185,26 @@ async def write_article(
         f"<published_at>{escape(source.published_at)}</published_at></source>"
         for source in sources
     )
+    parts: list[MultimodalContentPart] = []
     async with aclosing(
-        writer_agent.call(input=f"{escape(topic)}\n<sources>\n{listed}\n</sources>")
-    ) as draft:
-        async for chunk in draft:
-            yield chunk
+        writer_agent.call(
+            input=(
+                f"{escape(topic)}\n<word_budget>{words}</word_budget>\n"
+                f"<sources>\n{listed}\n</sources>"
+            )
+        )
+    ) as chunks:
+        async for chunk in chunks:
+            if isinstance(chunk, ProcessingEvent):
+                yield chunk
+
+            else:
+                parts.append(chunk)
+
+    # counted here, the chief editor needs it to keep the length limit and models miscount
+    draft: MultimodalContent = MultimodalContent.of(*parts)
+    body: MultimodalTag | None = draft.tag("body")
+    word_count: int = len(body.content.to_str().split()) if body is not None else 0
+    yield TextContent.of(
+        draft.to_str().replace("<title>", f"<word_count>{word_count}</word_count>\n<title>", 1)
+    )

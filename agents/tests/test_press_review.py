@@ -1,7 +1,8 @@
 """The whole team runs here - only the model, the web and Tavily are replaced in the scope."""
 
 import json
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
+from functools import partial
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from draive import (
     GenerativeModel,
     HTTPClient,
     HTTPResponse,
+    ModelInput,
     ModelToolRequest,
     MultimodalContent,
     TextContent,
@@ -22,6 +24,7 @@ from integrations.tavily import TavilyConfig, tavily
 
 ARTICLE_URL = "https://news.example/story?id=1&page=2"
 ARTICLE_TEXT = "The probe has landed on the far side of the moon. " * 10
+EXTRACTED_TEXT = "Tavily has read about the landing. " * 10
 SOURCES = (
     "<topic><sources>"
     f"<source><url>{ARTICLE_URL.replace('&', '&amp;')}</url></source>"
@@ -35,7 +38,28 @@ DRAFT = (
 )
 
 
-async def _web(method: str, /, *, url: str, **extra: Any) -> HTTPResponse:
+def _html(body: str) -> HTTPResponse:
+    return HTTPResponse(
+        status_code=200,
+        headers={"content-type": "text/html"},
+        body=f"<html><head><title>Moon landing</title></head>{body}</html>".encode(),
+    )
+
+
+def _redirect(location: str) -> HTTPResponse:
+    return HTTPResponse(status_code=302, headers={"location": location}, body=b"")
+
+
+ARTICLE_PAGE = _html(
+    "<body><nav>Menu</nav><article class='article-header'>"
+    f"<p>{ARTICLE_TEXT}</p><div class='ad-slot'>Buy now!</div></article></body>"
+)
+
+
+async def _web(
+    pages: Mapping[str, HTTPResponse], method: str, /, *, url: str, **extra: Any
+) -> HTTPResponse:
+    assert not extra["follow_redirects"], "The client does not check where redirects lead"
     match url:
         case "https://api.tavily.com/search":
             return _json(
@@ -62,32 +86,23 @@ async def _web(method: str, /, *, url: str, **extra: Any) -> HTTPResponse:
             )
 
         case "https://api.tavily.com/extract":
-            return _json({"results": [], "failed_results": [{"url": url, "error": "failed"}]})
-
-        case _ if url == ARTICLE_URL:
-            return HTTPResponse(
-                status_code=200,
-                headers={"content-type": "text/html"},
-                body=(
-                    "<html><body><nav>Menu</nav><article class='article-header'>"
-                    f"<p>{ARTICLE_TEXT}</p><div class='ad-slot'>Buy now!</div>"
-                    "</article></body></html>"
-                ).encode(),
-            )
+            return _json({"results": [{"raw_content": EXTRACTED_TEXT}], "failed_results": []})
 
         case _:
-            return HTTPResponse(status_code=404, headers={}, body=b"")
+            return pages.get(url, HTTPResponse(status_code=404, headers={}, body=b""))
 
 
 def _json(content: Mapping[str, Any]) -> HTTPResponse:
     return HTTPResponse(status_code=200, headers={}, body=json.dumps(content).encode())
 
 
-def _scope(model: GenerativeModel | None = None) -> Any:
+def _scope(
+    model: GenerativeModel | None = None, pages: Mapping[str, HTTPResponse] | None = None
+) -> Any:
     return ctx.scope(
         "test",
         *((model,) if model is not None else ()),
-        HTTPClient(requesting=_web),
+        HTTPClient(requesting=partial(_web, pages or {ARTICLE_URL: ARTICLE_PAGE})),
         TavilyConfig(api_key="test"),
         tavily(),
     )
@@ -114,12 +129,82 @@ async def test_page_text_is_the_article_alone() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "body",
+    (
+        f"<body class='right-sidebar'><p>{ARTICLE_TEXT}</p></body>",
+        "<body><div class='has-related'>"
+        f"<article><p>{ARTICLE_TEXT}</p><div class='related'>More</div></article></div></body>",
+        "<body><noscript>Please enable JavaScript</noscript><script src='/recaptcha.js'></script>"
+        f"<article><p>{ARTICLE_TEXT}</p></article></body>",
+    ),
+    ids=("noise class of the body", "noise class of a wrapper", "noscript and captcha script"),
+)
+async def test_page_text_keeps_the_article(body: str) -> None:
+    async with _scope(pages={ARTICLE_URL: _html(body)}):
+        assert await page_text(ARTICLE_URL) == ARTICLE_TEXT.strip()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    (
+        "<body><p>Loading the story</p></body>",
+        f"<body><h1>Verify you are human</h1><p>{'We check your browser. ' * 10}</p></body>",
+    ),
+    ids=("short page", "block page"),
+)
+async def test_page_text_is_extracted_by_tavily_when_the_page_has_none(body: str) -> None:
+    async with _scope(pages={ARTICLE_URL: _html(body)}):
+        assert await page_text(ARTICLE_URL) == EXTRACTED_TEXT.strip()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", (401, 403, 429))
+async def test_page_text_respects_a_refusal(status: int) -> None:
+    refusal: HTTPResponse = HTTPResponse(status_code=status, headers={}, body=b"")
+    async with _scope(pages={ARTICLE_URL: refusal}):
+        with pytest.raises(PageUnavailable, match=str(status)):
+            await page_text(ARTICLE_URL)
+
+
+@pytest.mark.asyncio
+async def test_page_text_follows_public_redirects() -> None:
+    async with _scope(
+        pages={
+            "https://news.example/old": _redirect("/moved"),
+            "https://news.example/moved": _redirect(ARTICLE_URL),
+            ARTICLE_URL: ARTICLE_PAGE,
+        }
+    ):
+        assert await page_text("https://news.example/old") == ARTICLE_TEXT.strip()
+
+
+@pytest.mark.asyncio
+async def test_page_text_refuses_a_redirect_to_an_address_which_is_not_public() -> None:
+    private: str = "http://169.254.169.254/"
+    async with _scope(pages={ARTICLE_URL: _redirect(private), private: ARTICLE_PAGE}):
+        with pytest.raises(PageUnavailable, match="public"):
+            await page_text(ARTICLE_URL)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", (ARTICLE_URL, "http://[malformed"))
+async def test_page_text_leaves_broken_redirects_to_tavily(location: str) -> None:
+    async with _scope(pages={ARTICLE_URL: _redirect(location)}):
+        assert await page_text(ARTICLE_URL) == EXTRACTED_TEXT.strip()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "url",
     (
         "http://127.0.0.1/",
         "http://[::1]/",
         "http://10.0.0.1/",
         "http://localhost./",
+        "http://127.1/",
+        "http://2130706433/",
+        "http://0x7f000001/",
         "http://224.0.0.1/",
         "file:///etc",
     ),
@@ -151,26 +236,34 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     def call(tool: str, message: str) -> ModelToolRequest:
         return ModelToolRequest.of(f"{tool}-1", tool=tool, arguments={"message": message})
 
+    def handover(context: Any) -> ModelToolRequest:
+        # the draft as the manager got it from the writer
+        result: ModelInput = context[-1]
+        return call("agent_chief_editor_handover", result.tool_responses[0].content.to_str())
+
     # what each agent answers with, one after another - recognized by its instructions
-    script: dict[str, list[ModelToolRequest | TextContent]] = {
+    script: dict[str, list[ModelToolRequest | TextContent | Callable[[Any], ModelToolRequest]]] = {
         "Manage press review": [
             call("agent_curator_send", "moon"),
             # refused, the manager is told to pass the sources
             ModelToolRequest.of(
-                "write-1", tool="write_article", arguments={"topic": "Moon landing", "sources": []}
+                "write-1",
+                tool="write_article",
+                arguments={"topic": "Moon landing", "words": 250, "sources": []},
             ),
             ModelToolRequest.of(
                 "write-2",
                 tool="write_article",
                 arguments={
                     "topic": "Moon landing",
+                    "words": 250,
                     "sources": [
                         {"url": ARTICLE_URL, "published_at": "2026-06-23"},
                         {"url": "https://news.example/missing", "published_at": "unknown"},
                     ],
                 },
             ),
-            call("agent_chief_editor_handover", DRAFT),
+            handover,
         ],
         "Prepare and group": [call("agent_searcher_send", "moon"), TextContent.of(SOURCES)],
         "Search for recent": [
@@ -184,7 +277,8 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     async def generating(*, instructions: str, context: Any, **_: Any) -> AsyncGenerator[Any]:
         agent: str = next(agent for agent in script if agent in instructions)
         contexts[agent] = str(context)
-        yield script[agent].pop(0)
+        answer = script[agent].pop(0)
+        yield answer(context) if callable(answer) else answer
 
     async with _scope(GenerativeModel(generating=generating)):
         parts = [part async for part in manager_agent.call(input="Review news about the moon")]
@@ -196,4 +290,6 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     assert "<published_at>2026-06-23</published_at>" in contexts["Prepare and group"]
     assert "The probe has landed" in contexts["Prepare an article"]
     assert "<published_at>2026-06-23</published_at>" in contexts["Prepare an article"]
+    assert "<word_budget>250</word_budget>" in contexts["Prepare an article"]
+    assert "<word_count>3</word_count>" in contexts["Review all prepared"]
     assert "At least one source is required" in contexts["Manage press review"]

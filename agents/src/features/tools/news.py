@@ -36,4 +36,4 @@ async def search_news(
         ctx.log_warning("News search provided no results")
         return '<news status="ok">News search provided no results for requested parameters</news>'
 
-    return f'<news status="success">{"\n".join(article.render() for article in articles)}</news>'
+    return f'<news status="ok">{"\n".join(article.render() for article in articles)}</news>'
