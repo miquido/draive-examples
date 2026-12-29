@@ -5,7 +5,6 @@ ARG PYTHON_TAG=3.15
 # the chat server runs under granian - the same way `make chat` runs it locally
 FROM python:${PYTHON_TAG}-slim AS chat_builder
 # copy only the parts needed for production
-COPY ./src/integrations ./src/integrations
 COPY ./src/features ./src/features
 COPY ./src/chat ./src/chat
 # install dependencies and packages
@@ -44,7 +43,6 @@ CMD ["granian", "--interface", "asgi", "--host", "0.0.0.0", "--port", "8080", "c
 FROM python:${PYTHON_TAG} AS migrations_builder
 
 # copy only the parts needed for production
-COPY ./src/integrations ./src/integrations
 COPY ./src/features ./src/features
 COPY ./src/migrations ./src/migrations
 # install dependencies and packages
@@ -63,5 +61,13 @@ RUN apt-get update \
   && apt-get -y autoremove \
   && apt-get clean \
   && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+# run as an unprivileged user
+RUN useradd --system --create-home --home-dir /home/chat chat
+
+# asyncpg reads connection defaults out of the home directory
+ENV HOME=/home/chat
+
+USER chat
 
 CMD ["python", "-m", "migrations"]

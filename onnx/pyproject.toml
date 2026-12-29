@@ -47,7 +47,6 @@ venvPath = "./.venv"
 include = ["./src"]
 exclude = ["**/node_modules", "**/__pycache__"]
 ignore = []
-stubPath = "./stubs"
 reportMissingImports = true
 reportMissingTypeStubs = false
 useLibraryCodeForTypes = true
