@@ -12,7 +12,7 @@ earlier runs. All of the persistence comes from draive.
 | Resuming interrupted work with `Agent.resume` | `src/example/__main__.py` |
 | A tool safe to run again after an interruption, and one which is not | `src/features/stocktaking.py` |
 | Tools telling about their progress with events | `src/features/stocktaking.py` |
-| Schema of the memory created by its own migration | `src/migrations/postgres` |
+| Schema of the memory created by its own migration | `src/migrations/__main__.py` |
 | Testing interruptions with a scripted model and an in-process memory | `tests/test_stocktaking.py` |
 
 The memory stores each answer of the model and each result of a tool as soon as it is there, so
