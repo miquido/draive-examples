@@ -56,6 +56,7 @@ def web_application(context: ServerContext) -> Starlette:
             Route("/", routes.start_page),
             Route("/runs", routes.start_run, methods=["POST"]),
             Route("/runs/{run:uuid}", routes.run_page),
+            Route("/runs/{run:uuid}/updates", routes.run_updates),
             Route("/runs/{run:uuid}/changes", routes.run_changes),
             Route("/runs/{run:uuid}/stop", routes.stop_run, methods=["POST"]),
         ),

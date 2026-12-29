@@ -23,10 +23,12 @@ from starlette.responses import Response
 from features.agents import PressReviewRequest
 from web import views
 from web.runs import Run, Runs, RunsMemory, TooManyRuns
+from web.shown import shown_by
 
 __all__ = (
     "run_changes",
     "run_page",
+    "run_updates",
     "start_page",
     "start_run",
     "stop_run",
@@ -68,9 +70,9 @@ async def start_run(request: Request) -> Response:
 
 
 async def run_page(request: Request) -> Response:
-    """The page of a run - to htmx, which asks when the run changes, only its content."""
+    """The page of a run - to htmx, which asks when something is picked there, only its content."""
     run: Run = _run(request)
-    content: Node = views.run_content(run, picked=request.query_params.get(views.CALL_FIELD))
+    content: Node = views.run_content(run, shown_by(request, run))
     asked = htmx.request(request)
     if asked is not None and asked.partial:
         return fragment_response(content)
@@ -81,6 +83,11 @@ async def run_page(request: Request) -> Response:
         views.run_changes(run) if run.working else None,
         width="wide",
     )
+
+
+async def run_updates(request: Request) -> Response:
+    run: Run = _run(request)
+    return fragment_response(views.run_updates(run, shown_by(request, run)))
 
 
 async def run_changes(request: Request) -> Response:

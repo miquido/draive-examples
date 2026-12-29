@@ -1,9 +1,11 @@
 from features.agents.activity import (
     AgentAnswered,
     AgentCall,
+    AgentExchange,
     AgentFailed,
     AgentStopped,
     AgentWorking,
+    observed_model,
 )
 from features.agents.manager import manager_agent
 from features.agents.press_review import (
@@ -14,7 +16,7 @@ from features.agents.press_review import (
     PressReviewRequest,
     prepare_press_review,
 )
-from features.agents.render import render_press_review
+from features.agents.render import press_review_articles, render_press_review
 
 __all__ = (
     "ARTICLES_TARGET",
@@ -23,11 +25,14 @@ __all__ = (
     "LANGUAGE",
     "AgentAnswered",
     "AgentCall",
+    "AgentExchange",
     "AgentFailed",
     "AgentStopped",
     "AgentWorking",
     "PressReviewRequest",
     "manager_agent",
+    "observed_model",
     "prepare_press_review",
+    "press_review_articles",
     "render_press_review",
 )

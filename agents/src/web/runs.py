@@ -1,13 +1,19 @@
 from asyncio import Event, Task, create_task, gather, get_running_loop, timeout_at
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from datetime import UTC, datetime
 from types import TracebackType
 from typing import Final, final
 from uuid import UUID, uuid4
 
-from draive import State, ctx
+from draive import GenerativeModel, Map, State, ctx
 
-from features.agents import AgentCall, PressReviewRequest, prepare_press_review
+from features.agents import (
+    AgentCall,
+    AgentExchange,
+    PressReviewRequest,
+    observed_model,
+    prepare_press_review,
+)
 
 __all__ = (
     "Run",
@@ -52,11 +58,29 @@ class Run(State):
     request: PressReviewRequest
     started: datetime
     calls: Sequence[AgentCall] = ()
+    exchanges: Mapping[UUID, AgentExchange] = Map()  # the last one of each execution
     status: RunWorking | RunFinished | RunWithoutArticles | RunFailed | RunStopped = RunWorking()
 
     @property
     def working(self) -> bool:
         return isinstance(self.status, RunWorking)
+
+    def call(self, identifiers: Sequence[UUID], /) -> AgentCall | None:
+        """The innermost of nested calls which is known, those not observed are left out."""
+        known: Mapping[UUID, AgentCall] = {call.identifier: call for call in self.calls}
+        return next((known[key] for key in reversed(identifiers) if key in known), None)
+
+    def exchange(self, call: AgentCall, /) -> AgentExchange | None:
+        """What the agent of the call and the model told each other, None before they did."""
+        for exchange in self.exchanges.values():
+            asking: AgentCall | None = self.call(exchange.callers)
+            if asking is not None and asking.identifier == call.identifier:
+                return exchange
+
+        return None
+
+    def with_exchange(self, exchange: AgentExchange, /) -> Run:
+        return self.updating(exchanges=Map({**self.exchanges, exchange.callers[-1]: exchange}))
 
     def with_call(self, call: AgentCall, /) -> Run:
         """The run with a new call, or with one it already has as it is now."""
@@ -89,8 +113,13 @@ class _Preparation:
         try:
             # isolated, so when the run is stopped only the agents are cancelled - recording takes
             # what they tell at last and ends on its own
-            async with ctx.scope("press_review", isolated=True):
-                ctx.spawn(self._record, ctx.subscribe(AgentCall))
+            async with ctx.scope(
+                "press_review",
+                observed_model(ctx.state(GenerativeModel)),
+                isolated=True,
+            ):
+                ctx.spawn(self._record_calls, ctx.subscribe(AgentCall))
+                ctx.spawn(self._record_exchanges, ctx.subscribe(AgentExchange))
                 try:
                     review: str = await prepare_press_review(self.run.request)
                     status = RunFinished(review=review) if review else RunWithoutArticles()
@@ -102,9 +131,13 @@ class _Preparation:
         finally:
             self._change(self.run.updating(status=status))
 
-    async def _record(self, calls: AsyncGenerator[AgentCall]) -> None:
+    async def _record_calls(self, calls: AsyncGenerator[AgentCall]) -> None:
         async for call in calls:
             self._change(self.run.with_call(call))
+
+    async def _record_exchanges(self, exchanges: AsyncGenerator[AgentExchange]) -> None:
+        async for exchange in exchanges:
+            self._change(self.run.with_exchange(exchange))
 
     def _change(self, run: Run) -> None:
         self.run = run

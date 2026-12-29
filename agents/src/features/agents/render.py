@@ -1,10 +1,14 @@
 import re
+from collections.abc import Sequence
 from typing import Final
 from xml.sax.saxutils import unescape  # nosec: B406
 
 from draive import MultimodalContent
 
-__all__ = ("render_press_review",)
+__all__ = (
+    "press_review_articles",
+    "render_press_review",
+)
 
 
 # models happen to repeat the sources within the text, they are listed above it already
@@ -13,12 +17,15 @@ _CITATION: Final[re.Pattern[str]] = re.compile(r"\s*<source>.*?</source>", re.DO
 
 def render_press_review(content: MultimodalContent) -> str:
     """Markdown of the articles selected by the chief editor, empty when there is none."""
+    return "\n\n---\n\n".join(press_review_articles(content))
+
+
+def press_review_articles(content: MultimodalContent) -> Sequence[str]:
+    """Markdown of each article selected by the chief editor."""
     # when the manager called chief editor more than once the last selection is the final one
     selections = content.tags("selected_articles")
     articles = (selections[-1].content if selections else content).tags("article")
-    return "\n\n---\n\n".join(
-        rendered for article in articles if (rendered := _rendered(article.content))
-    )
+    return tuple(rendered for article in articles if (rendered := _rendered(article.content)))
 
 
 def _rendered(article: MultimodalContent) -> str | None:

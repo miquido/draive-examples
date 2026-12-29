@@ -15,11 +15,13 @@ in a terminal or in a browser, where the team is drawn as a live graph of who ca
 | A tool, with its result going straight to the output | `src/features/tools/news.py` |
 | Integration of a service, replaceable in tests - `State` with functions and a configuration | `src/integrations/tavily` |
 | Decoding responses of a third party into a `State` | `src/integrations/tavily/types.py`, `client.py` |
-| Reading tagged output of a model | `src/features/agents/render.py` |
+| Reading tagged output of a model | `src/features/agents/render.py`, `reading.py` |
 | Agents telling what they do with typed events, without knowing who listens | `src/features/agents/activity.py` |
+| Observing what a model is asked and what it answers by wrapping its state | `src/features/agents/activity.py` |
 | Choosing the model provider when everything is put together | `src/integrations/providers.py`, `src/example/__main__.py` |
 | Work which outlives the request that started it - watched, stopped and closed with the application | `src/web/runs.py` |
-| A live graph rendered with [paive](https://github.com/miquido/paive) - typed Python views, no JavaScript of our own | `src/web/views.py`, `src/web/routes.py` |
+| A live graph rendered with [paive](https://github.com/miquido/paive) - typed Python views, no JavaScript of our own | `src/web/team.py`, `src/web/routes.py` |
+| The exchange of an agent with its model as a live chat, tool calls included | `src/web/exchange.py` |
 | Evaluation with LLM judges, compared with human labels | `src/features/agents/evaluation` |
 | Testing the whole team with a scripted model | `tests/test_press_review.py`, `tests/test_web.py` |
 
@@ -51,8 +53,14 @@ model belongs to its provider.
 make web   # runs the web page at http://127.0.0.1:8890 (WEB_PORT)
 ```
 
-Each node of the graph is one call of an agent, it appears when the call starts. Pick one to see what
-it was asked and what it answered. A run goes on when its page is closed, the start page lists the
+Each box of the graph is one call of an agent, it appears when the call starts and tells what the
+agent works on, its status and its time. Pick one to read its whole exchange as a chat, also while it
+works: what it was asked, the tools it called with their arguments and results, and what it answered.
+A call of another agent links to the chat of that agent. Sources, articles and arguments are laid out
+to be read, "Show raw" gives the exact text. "Read the press review" takes the place of "Stop" when
+the run is done.
+
+A run goes on when its page is closed, the start page lists the
 latest ones - stop those you do not need. The model and its provider are chosen with
 `PRESS_REVIEW_MODEL` and `PRESS_REVIEW_MODEL_PROVIDER`, as in the terminal.
 
