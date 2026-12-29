@@ -293,3 +293,9 @@ async def test_press_review_is_prepared_by_all_agents() -> None:
     assert "<word_budget>250</word_budget>" in contexts["Prepare an article"]
     assert "<word_count>3</word_count>" in contexts["Review all prepared"]
     assert "At least one source is required" in contexts["Manage press review"]
+
+
+def test_sources_repeated_within_the_text_are_left_out() -> None:
+    draft = DRAFT.replace("It has landed.", f"It has landed. <source>{ARTICLE_URL}</source>")
+
+    assert render_press_review(MultimodalContent.of(draft)).endswith("\n\nIt has landed.")

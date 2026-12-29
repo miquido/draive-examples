@@ -19,7 +19,10 @@ ifndef UV_VERSION
 	UV_VERSION := 0.14.0
 endif
 
-.PHONY: uv_check venv sync update format lint test example
+# port of the web server unless set in .env
+WEB_PORT ?= 8890
+
+.PHONY: uv_check venv sync update format lint test example web
 
 # Check installed UV version and install if needed
 uv_check:
@@ -90,3 +93,8 @@ test:
 # (quoted for the shell, so any characters may be used)
 example:
 	@python -B -m example $(if $(value SUBJECT),--subject '$(subst ','\'',$(value SUBJECT))')
+
+# Run the web server showing the agents at work - for this computer only, anyone reaching it could
+# spend on its keys
+web:
+	@python -B -m granian --interface asgi --host 127.0.0.1 --port $(WEB_PORT) --factory web:app

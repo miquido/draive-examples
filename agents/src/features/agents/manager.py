@@ -1,5 +1,6 @@
 from draive import Agent, Toolbox
 
+from features.agents.activity import observed
 from features.agents.chief_editor import chief_editor_agent
 from features.agents.curator import curator_agent
 from features.agents.writer import write_article
@@ -78,14 +79,16 @@ distinct, source-based article blocks.
 """.strip()  # noqa: E501
 
 
-manager_agent = Agent.generative(
-    "manager",
-    description="Prepare press review on a given topic",
-    instructions=MANAGER_INSTRUCTIONS,
-    tools=Toolbox.of(
-        curator_agent.as_tool(),
-        write_article,
-        chief_editor_agent.as_tool(handling="output"),
-        suggesting=32,
-    ),
+manager_agent = observed(
+    Agent.generative(
+        "manager",
+        description="Prepare press review on a given topic",
+        instructions=MANAGER_INSTRUCTIONS,
+        tools=Toolbox.of(
+            observed(curator_agent).as_tool(),
+            write_article,
+            observed(chief_editor_agent).as_tool(handling="output"),
+            suggesting=32,
+        ),
+    )
 )

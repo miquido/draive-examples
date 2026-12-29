@@ -5,7 +5,7 @@ its own, made to be read and copied from.
 
 | Example | What it is | Start reading at |
 | --- | --- | --- |
-| [agents](agents) | press review written by a team of agents | `agents/src/features/agents/manager.py` |
+| [agents](agents) | press review written by a team of agents, shown at work as a live graph | `agents/src/features/agents/manager.py` |
 | [chat](chat) | web chat with tools and attachments, rendered with [paive](https://github.com/miquido/paive) | `chat/src/features/chat/conversation.py` |
 | [processing](processing) | analysis of a PDF document in steps | `processing/src/example/__main__.py` |
 | [triage](triage) | support tickets turned into typed outcomes | `triage/src/features/triage.py` |
@@ -18,6 +18,7 @@ its own, made to be read and copied from.
 | Feature | Example |
 | --- | --- |
 | Agents calling agents, handing over the output | [agents](agents) - `features/agents` |
+| Observing agents with typed events, a live graph of their calls | [agents](agents) - `features/agents/activity.py`, `web` |
 | Tools, telling the model about errors | [chat](chat) - `features/chat/tools.py`, [processing](processing) - `features/analysis.py` |
 | Steps - sequences, loops, conditions, artifacts | [processing](processing) - `features`, [agents](agents) - `features/agents/writer.py` |
 | Typed output - descriptions, constraints, invalid answers | [triage](triage) - `features/ticket.py`, `features/triage.py` |
@@ -33,7 +34,7 @@ its own, made to be read and copied from.
 | Prompts and model configuration kept in Postgres | [server](server) - `migrations/postgres`, `features/conversation/respond.py` |
 | Integrating a service of your own | [agents](agents) - `integrations/tavily`, [server](server) - `solutions/jwt` |
 | Providing a model of your own | [onnx](onnx) - `integrations/onnx.py` |
-| Starlette and FastAPI applications, streamed responses | [chat](chat) - `chat/application.py`, [server](server) - `api` |
+| Starlette and FastAPI applications, streamed responses | [chat](chat) - `chat/application.py`, [agents](agents) - `web`, [server](server) - `api` |
 | OpenTelemetry | [server](server) - `api/otel.py` |
 | Tests without a real model, web or database | `tests` of each example |
 

@@ -8,14 +8,19 @@ version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
     "beautifulsoup4~=4.15",
-    "draive[gemini, openai, httpx, opentelemetry]~=0.128.0",
+    "draive[gemini, openai, httpx, opentelemetry, starlette]~=0.128.0",
+    "paive~=0.8.0",
 ]
+
+[project.optional-dependencies]
+web = ["granian~=2.8"]
 
 [project.urls]
 Homepage = "https://miquido.com"
 
 [dependency-groups]
 dev = [
+  "granian[reload]~=2.8",
   "bandit~=1.9",
   "pyright~=1.1",
   "pytest~=9.2",

@@ -1,5 +1,6 @@
 from draive import Agent, Toolbox
 
+from features.agents.activity import observed
 from features.agents.searcher import searcher_agent
 
 __all__ = ("curator_agent",)
@@ -109,7 +110,7 @@ curator_agent = Agent.generative(
     description="Curates and clusters news sources",
     instructions=CURATOR_INSTRUCTIONS,
     tools=Toolbox.of(
-        searcher_agent.as_tool(),
+        observed(searcher_agent).as_tool(),
         suggesting=True,
     ),
 )

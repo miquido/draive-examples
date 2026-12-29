@@ -23,6 +23,7 @@ from draive import (
     tool,
 )
 
+from features.agents.activity import observed
 from features.tools import PageUnavailable, page_text
 
 __all__ = (
@@ -187,7 +188,7 @@ async def write_article(
     )
     parts: list[MultimodalContentPart] = []
     async with aclosing(
-        writer_agent.call(
+        observed(writer_agent).call(
             input=(
                 f"{escape(topic)}\n<word_budget>{words}</word_budget>\n"
                 f"<sources>\n{listed}\n</sources>"
