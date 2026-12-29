@@ -91,7 +91,17 @@ _SCREEN: Final[Style] = htmx.style(
     margin_inline="auto",
     height="calc(100dvh - var(--pv-gap) * 4.25)",
     when={
-        " > [role=log]": {"flex": "1", "min-height": 0, "max-height": "none"},
+        " > [role=log]": {
+            "flex": "1",
+            "min-height": 0,
+            "max-height": "none",
+            # no frame, messages stand on the page in line with the heading and the composer
+            "padding-inline": 0,
+            "background": "none",
+            "border-color": "transparent",
+        },
+        # titles come from messages, which may have links longer than a line
+        " > :first-child": {"overflow-wrap": "anywhere"},
     },
     media={
         # a narrow page has the button of the menu above
@@ -120,9 +130,10 @@ _MEDIA: Final[Style] = htmx.style(
     margin_top="0.5rem",
     border_radius="var(--pv-radius)",
 )
+_SIDEBAR: Final[Style] = htmx.style(overflow_wrap="anywhere")  # for titles as well
 _SIGN_IN: Final[Style] = htmx.style(width="min(24rem, 100%)", margin="15vh auto 0")
 
-STYLES: Final[Styles] = Styles.of(_SCREEN, _WELCOME, _MEDIA, _SIGN_IN)
+STYLES: Final[Styles] = Styles.of(_SCREEN, _WELCOME, _MEDIA, _SIDEBAR, _SIGN_IN)
 
 _SUGGESTIONS: Final[Sequence[str]] = (
     "What is 17.5% of 2480, and what time is it now?",
@@ -182,14 +193,17 @@ def conversation_title(threads: Sequence[ChatThread], /, *, current: UUID) -> st
 
 
 def sidebar(threads: Sequence[ChatThread], /, *, current: UUID, protected: bool) -> Node:
-    return ui.vstack(
-        ui.link_button(
-            "New conversation", href=routes.new_conversation, variant="primary", icon="plus"
+    return htmx.div(
+        ui.vstack(
+            ui.link_button(
+                "New conversation", href=routes.new_conversation, variant="primary", icon="plus"
+            ),
+            thread_list(threads, current=current),
+            ui.button("Sign out", Action(endpoint=routes.sign_out), variant="ghost", icon="logout")
+            if protected
+            else None,
         ),
-        thread_list(threads, current=current),
-        ui.button("Sign out", Action(endpoint=routes.sign_out), variant="ghost", icon="logout")
-        if protected
-        else None,
+        css=_SIDEBAR,
     )
 
 
