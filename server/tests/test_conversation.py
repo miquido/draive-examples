@@ -1,4 +1,5 @@
 import json
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator
 from functools import partial
 from typing import Any
@@ -91,13 +92,14 @@ async def _streamed(
         return ConversationMemory.volatile()
 
     async def respond_request(request: Request) -> Response:
+        response = await routes.respond(
+            THREAD,
+            routes.ConversationThreadRequest.model_validate_json(request.content),
+        )
         return Response(
             200,
             headers={"content-type": "text/event-stream"},
-            content=respond.thread_response_stream(
-                thread_id=THREAD,
-                message=json.loads(request.content)["message"],
-            ),
+            content=response.body_iterator,
         )
 
     monkeypatch.setattr(respond.PostgresConversationMemory, "prepare", prepare)
@@ -130,6 +132,8 @@ async def test_response_stream_preserves_text(
     assert await _streamed(
         monkeypatch,
         ModelReasoningChunk.of(TextContent.of("first\nsecond")),
+        # draive ends each reasoning item with a chunk holding only its identifiers
+        ModelReasoningChunk.of(TextContent.of("")),
         TextContent.of("Stub "),
         TextContent.of("answer."),
         TextContent.of("\n\n"),
@@ -190,3 +194,18 @@ async def test_cli_prints_each_event_in_its_own_line(
     assert capsys.readouterr().out == (
         "\n-Assistant-\n\n> Let me check\n| tool_request\n| tool_response\n---\nIt is noon\n\n"
     )
+
+
+def test_cli_exits_cleanly_at_end_of_input(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def end_of_input() -> str:
+        raise EOFError
+
+    monkeypatch.setattr(sys, "argv", ["cli", "--thread", str(THREAD)])
+    monkeypatch.setattr("builtins.input", end_of_input)
+
+    chat.run_cli()
+
+    assert capsys.readouterr().out.endswith("-You-\n\nGoodbye!\n")

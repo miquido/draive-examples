@@ -1,49 +1,38 @@
 import argparse
 import asyncio
 import sys
-import traceback
 from collections.abc import AsyncIterator
 from uuid import UUID
-
-from draive import ctx
 
 from cli.client import APIClient, ResponseChunk
 
 __all__ = ("run_cli",)
 
 
-async def chat_loop(thread_id: UUID) -> None:
+def chat_loop(thread_id: UUID) -> None:
     print(f"\nThread ID: {thread_id} (you can resume thread using `--thread` launch argument)")
     print("\nYou can now chat with the assistant. Type 'quit' to end the conversation.\n")
 
     while True:
-        try:
-            print("-You-")
+        print("-You-")
 
-            user_input: str = input()
+        # read outside of the event loop, so Ctrl+C interrupts it right away
+        user_input: str = input()
 
-            if user_input.lower() == "quit":
-                print("\nGoodbye!")
-                sys.exit(0)
+        if user_input.lower() == "quit":
+            return
 
-            if not user_input.strip():
-                continue
+        if not user_input.strip():
+            continue
 
-            await _print_response(
+        asyncio.run(
+            _print_response(
                 APIClient.send_message(
                     thread_id=thread_id,
                     text=user_input,
                 )
             )
-
-        except KeyboardInterrupt:
-            print("\nGoodbye!")
-            sys.exit(0)
-
-        except Exception as exc:
-            print(f"\nError: {exc}")
-            traceback.print_exc()
-            sys.exit(-1)
+        )
 
 
 async def _print_response(chunks: AsyncIterator[ResponseChunk]) -> None:
@@ -69,14 +58,6 @@ async def _print_response(chunks: AsyncIterator[ResponseChunk]) -> None:
     print("\n")
 
 
-async def _run_cli(thread_id: UUID | None = None) -> None:
-    async with ctx.scope("cli"):
-        if not thread_id:
-            thread_id = await APIClient.create_thread()
-
-        await chat_loop(thread_id)
-
-
 def run_cli() -> None:
     parser = argparse.ArgumentParser(
         description="Conversation CLI",
@@ -99,4 +80,10 @@ def run_cli() -> None:
             print(f"Invalid thread ID format: {args.thread}")
             sys.exit(1)
 
-    asyncio.run(_run_cli(thread_id))
+    try:
+        chat_loop(thread_id or asyncio.run(APIClient.create_thread()))
+
+    except KeyboardInterrupt, EOFError:  # Ctrl+C and Ctrl+D end the conversation too
+        pass
+
+    print("\nGoodbye!")

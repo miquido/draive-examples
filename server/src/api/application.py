@@ -1,6 +1,6 @@
 from logging import Logger, getLogger
 
-from draive import GuardrailsSafety, setup_logging
+from draive import GuardrailsSafety, getenv_bool, setup_logging
 from draive.fastapi import ServerContext, application
 from draive.openai import OpenAI
 from draive.opentelemetry import OpenTelemetry
@@ -22,7 +22,12 @@ __all__ = ("app",)
 
 # configured before the request context is declared - `setup_logging` disables the
 # loggers predating it (unless told otherwise), which would silence the ones used below
-setup_logging("api", disable_existing_loggers=False)
+setup_logging(
+    "api",
+    # given explicitly, the default is read before `.env` is loaded
+    debug=getenv_bool("DEBUG_LOGGING", default=__debug__),
+    disable_existing_loggers=False,
+)
 
 logger: Logger = getLogger("api")
 if __debug__:

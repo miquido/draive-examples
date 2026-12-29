@@ -1,8 +1,20 @@
+from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
-from draive import ConversationTurn, MultimodalContent, Paginated, Pagination, ctx
+from draive import (
+    ConversationEvent,
+    ConversationTurn,
+    GuardrailsException,
+    ModelReasoningChunk,
+    Multimodal,
+    MultimodalContent,
+    Paginated,
+    Pagination,
+    ctx,
+)
 from draive.fastapi import StreamResponse
 from fastapi import APIRouter
+from fastapi.sse import format_sse_event
 from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse, Response
 
@@ -82,7 +94,7 @@ async def respond(
     )
 
     return StreamResponse(
-        thread_response_stream(
+        _response_events(
             thread_id=thread_id,
             message=request.message,
         ),
@@ -137,6 +149,60 @@ async def history(
             ],
         },
     )
+
+
+async def _response_events(
+    thread_id: UUID,
+    message: Multimodal,
+) -> AsyncGenerator[bytes]:
+    try:
+        async with ctx.closing(
+            thread_response_stream(
+                thread_id=thread_id,
+                message=message,
+            )
+        ) as stream:
+            async for chunk in stream:
+                if isinstance(chunk, ConversationEvent):
+                    content: str = chunk.content.to_str() if chunk.content is not None else ""
+                    yield format_sse_event(
+                        event="event",
+                        data_str=f"{chunk.event} {content}".rstrip(),
+                    )
+
+                elif isinstance(chunk, ModelReasoningChunk):
+                    # each reasoning item ends with an empty chunk holding only its identifiers
+                    if reasoning := chunk.reasoning_chunk.to_str():
+                        yield format_sse_event(
+                            event="reasoning",
+                            data_str=reasoning,
+                        )
+
+                else:
+                    yield format_sse_event(
+                        event="response",
+                        data_str=chunk.to_str(),
+                    )
+
+    except GuardrailsException as exc:
+        ctx.log_error(
+            "Response guardrails failure",
+            exception=exc,
+        )
+        yield format_sse_event(
+            event="response",
+            data_str="\nResponse has been blocked due to safety reasons",
+        )  # finish without exception - ends the stream
+
+    except Exception as exc:  # cancellation has to propagate, there is no one to respond to
+        ctx.log_error(
+            "Response exception",
+            exception=exc,
+        )
+        yield format_sse_event(
+            event="exception",
+            data_str="Unexpected error",
+        )  # finish without exception - ends the stream
 
 
 def _text_content(turn: ConversationTurn) -> str:

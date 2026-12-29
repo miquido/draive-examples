@@ -26,7 +26,6 @@ dev = [
   "pyright~=1.1",
   "pytest~=9.2",
   "pytest-asyncio~=1.5",
-  "pytest-cov~=7.1",
   "ruff~=0.17",
 ]
 
@@ -46,10 +45,7 @@ target-version = "py315"
 line-length = 100
 extend-exclude = [".venv", ".git", ".cache"]
 lint.select = ["E", "F", "A", "I", "B", "PL", "W", "C", "RUF", "UP"]
-lint.ignore = ["A005", "PLR0913"]
-
-[tool.ruff.lint.flake8-bugbear]
-extend-immutable-calls = ["draive.Default"]
+lint.ignore = ["A005"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "E402"]
@@ -61,7 +57,6 @@ venvPath = "./.venv"
 include = ["./src"]
 exclude = ["**/node_modules", "**/__pycache__"]
 ignore = []
-stubPath = "./stubs"
 reportMissingImports = true
 reportMissingTypeStubs = false
 useLibraryCodeForTypes = true
